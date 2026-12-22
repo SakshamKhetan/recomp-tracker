@@ -50,15 +50,21 @@
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   };
 
-  const parseTopRep = (repRange) => {
+  const parseRepBounds = (repRange) => {
     const matches = String(repRange || '').match(/\d+/g);
-    if (!matches || !matches.length) return null;
-    return Number(matches[matches.length - 1]);
+    if (!matches || !matches.length) return { min: 10, max: 10 };
+    return {
+      min: Number(matches[0]),
+      max: Number(matches[matches.length - 1])
+    };
   };
 
-  // ---------- Ephemeral UI State (Survives Re-Renders!) ----------
+  // ---------- Ephemeral UI State ----------
   let lastKnownToday = todayISO();
+  let stapleSearchQuery = '';
+  let lastSavedRecap = null;
   const uiOpen = {
+    todayLineup: false,
     warmup: false,
     wrapToday: false,
     wrapWorkout: false,
@@ -71,7 +77,7 @@
   // ---------- Persistent State ----------
   function createDefaultState() {
     return {
-      staplesVersion: DATA.staplesVersion || 2,
+      staplesVersion: DATA.staplesVersion || 3,
       settings: { ...DATA.defaultSettings, startDate: todayISO() },
       staples: DATA.defaultStaples.map((s) => ({ ...s })),
       stapleFilter: 'all',
@@ -81,10 +87,12 @@
       selectedNutritionDate: todayISO(),
       selectedProgressLift: '',
       lastBackupDate: null,
+      exerciseNotes: {},
       draftWorkouts: {},
       workoutHistory: [],
       mealsByDate: {},
       habitsByDate: {},
+      waterByDate: {},
       footByDate: {},
       weights: [{ date: todayISO(), value: 146.0 }],
       waists: []
@@ -107,10 +115,11 @@
       return {
         ...base,
         ...parsed,
-        staplesVersion: DATA.staplesVersion || 2,
-        // Bug fix #2: Always start on today's date when opening the app
+        staplesVersion: DATA.staplesVersion || 3,
         selectedNutritionDate: todayISO(),
         portionMult: parsed.portionMult || 1,
+        exerciseNotes: parsed.exerciseNotes || {},
+        waterByDate: parsed.waterByDate || {},
         settings: { ...base.settings, ...(parsed.settings || {}) },
         staples: mergedStaples
       };
@@ -309,6 +318,16 @@
     if (el) el.textContent = formatMMSS(rem);
   }
 
+  // ---------- Live Elapsed Session Clock ----------
+  setInterval(() => {
+    const el = document.getElementById('elapsed-clock');
+    if (!el) return;
+    const draft = state.draftWorkouts[state.selectedWorkoutId];
+    if (draft && draft.startedAt) {
+      el.textContent = `${formatMMSS((Date.now() - draft.startedAt) / 1000)} elapsed`;
+    }
+  }, 1000);
+
   // ---------- Derived Helpers ----------
   function getCurrentWeek() {
     const start = state.settings.startDate || todayISO();
@@ -331,6 +350,20 @@
     return DATA.workouts.find((w) => w.id === nextId) || DATA.workouts[0];
   }
 
+  function getInProgressWorkoutInfo() {
+    for (const w of DATA.workouts) {
+      const draft = state.draftWorkouts[w.id];
+      if (!draft) continue;
+      const resolved = w.exercises.map((b) => resolveExercise(b, draft));
+      const doneSets = resolved.reduce((acc, ex) => acc + (draft.exercises?.[ex.id] || []).filter((s) => s.done).length, 0);
+      const totalSets = resolved.reduce((acc, ex) => acc + (draft.exercises?.[ex.id]?.length || 0), 0);
+      if (doneSets > 0) {
+        return { workout: w, doneSets, totalSets, startedAt: draft.startedAt };
+      }
+    }
+    return null;
+  }
+
   function getLastExerciseLog(exerciseId) {
     for (const session of state.workoutHistory) {
       const found = (session.exercises || []).find((ex) => ex.id === exerciseId);
@@ -341,14 +374,17 @@
     return null;
   }
 
-  function isReadyForWeightIncrease(exerciseId, repRange) {
-    const topRep = parseTopRep(repRange);
-    if (!topRep || String(repRange).includes('min') || String(repRange).includes('sec')) return false;
-    const prev = getLastExerciseLog(exerciseId);
-    if (!prev) return false;
+  function getProgressionNudge(ex) {
+    if (ex.weightMode === 'bodyweight' || ex.weightMode === 'cardio') return null;
+    const { max } = parseRepBounds(ex.repRange);
+    const prev = getLastExerciseLog(ex.id);
+    if (!prev) return null;
     const completed = prev.filter((s) => s.done && Number(s.weight) > 0 && Number(s.reps) > 0);
-    if (completed.length < 2) return false;
-    return completed.every((s) => Number(s.reps) >= topRep);
+    if (completed.length < 2) return null;
+    if (!completed.every((s) => Number(s.reps) >= max)) return null;
+    if (ex.weightMode === 'assisted') return '🔥 -5 lb assist ready';
+    if (ex.weightMode === 'per_hand') return '🔥 +2.5–5 lb/hand ready';
+    return '🔥 +5 lbs ready';
   }
 
   function resolveExercise(baseEx, draft) {
@@ -365,15 +401,23 @@
     };
   }
 
+  function getWeightColumnMeta(weightMode) {
+    switch (weightMode) {
+      case 'per_hand': return { col: 'lb/ea', repCol: 'Reps', volMult: 2 };
+      case 'assisted': return { col: 'assist', repCol: 'Reps', volMult: 0 };
+      case 'bodyweight': return { col: 'Load', repCol: 'Reps', volMult: 0 };
+      case 'cardio': return { col: 'Lvl', repCol: 'Min', volMult: 0 };
+      default: return { col: 'lbs', repCol: 'Reps', volMult: 1 };
+    }
+  }
+
   function getDraftForWorkout(workout) {
     let draft = state.draftWorkouts[workout.id];
-    const targetSetsFor = (ex) => {
-      if (state.settings.tonightLightMode && ex.sets > 2) return 2;
-      return ex.sets;
-    };
+    const targetSetsFor = (ex) => (state.settings.tonightLightMode && ex.sets > 2 ? 2 : ex.sets);
 
     if (!draft) {
       draft = {
+        startedAt: null,
         warmupDone: {},
         swaps: {},
         footOverride: {},
@@ -427,8 +471,7 @@
   }
 
   function getWeeklyWorkoutsCount() {
-    const weekDates = getCurrentWeekDates().map((d) => d.iso);
-    const minDate = weekDates[0];
+    const minDate = getCurrentWeekDates()[0].iso;
     return state.workoutHistory.filter((w) => w.date >= minDate).length;
   }
 
@@ -443,24 +486,34 @@
     const map = new Map();
     [...state.workoutHistory].reverse().forEach((sess) => {
       (sess.exercises || []).forEach((ex) => {
+        if (ex.weightMode === 'bodyweight' || ex.weightMode === 'cardio') return;
         const doneSets = (ex.sets || []).filter((s) => s.done && Number(s.weight) > 0);
         if (!doneSets.length) return;
-        const maxW = Math.max(...doneSets.map((s) => Number(s.weight)));
-        if (!map.has(ex.id)) map.set(ex.id, { id: ex.id, name: ex.name, points: [] });
-        map.get(ex.id).points.push({ date: sess.date, value: maxW });
+        const bestW = ex.weightMode === 'assisted'
+          ? Math.min(...doneSets.map((s) => Number(s.weight)))
+          : Math.max(...doneSets.map((s) => Number(s.weight)));
+        if (!map.has(ex.id)) map.set(ex.id, { id: ex.id, name: ex.name, unit: ex.weightMode === 'per_hand' ? 'lb/ea' : 'lbs', points: [] });
+        map.get(ex.id).points.push({ date: sess.date, value: bestW });
       });
     });
     return map;
+  }
+
+  function calcSessionVolume(session) {
+    return (session.exercises || []).reduce((acc, ex) => {
+      const mult = ex.weightMode === 'per_hand' ? 2 : (ex.weightMode === 'bodyweight' || ex.weightMode === 'assisted' || ex.weightMode === 'cardio' ? 0 : 1);
+      return acc + (ex.sets || []).reduce((a, x) => a + (x.done ? (Number(x.weight) || 0) * mult * (Number(x.reps) || 0) : 0), 0);
+    }, 0);
   }
 
   // ---------- Header & Tabs ----------
   function updateHeader() {
     const titles = {
       today: ['Today', new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })],
-      workout: ['Workout', 'Log sets • 1-tap swaps • auto rest timer'],
+      workout: ['Workout', 'Smart auto-fill • swaps • timers'],
       nutrition: ['Macros', `Target: ${state.settings.caloriesTarget} kcal • ${state.settings.proteinTarget}g protein`],
-      progress: ['Progress', 'Recomp trends & lift progression'],
-      plan: ['Plan & Settings', `RecompOS v${DATA.appVersion} • playbook & backup`]
+      progress: ['Progress', 'Recomp trends, macros & lifts'],
+      plan: ['Plan & Settings', `RecompOS v${DATA.appVersion} • FAQ & backup`]
     };
     const [t, sub] = titles[state.activeTab] || titles.today;
     document.getElementById('header-title').textContent = t;
@@ -488,9 +541,13 @@
   function renderToday() {
     const el = document.getElementById('view-today');
     const today = todayISO();
-    const nextW = getNextRecommendedWorkout();
+    const inProgress = getInProgressWorkoutInfo();
+    const nextW = inProgress ? inProgress.workout : getNextRecommendedWorkout();
     const macros = getDayMacros(today);
     const habits = state.habitsByDate[today] || {};
+    const waterMl = state.waterByDate[today] || 0;
+    const waterTarget = state.settings.waterTargetMl || 3000;
+    const waterPct = Math.min(100, Math.round((waterMl / waterTarget) * 100));
     const footScore = getTodayFootScore();
     const calPct = Math.min(100, Math.round((macros.calories / state.settings.caloriesTarget) * 100));
     const proPct = Math.min(100, Math.round((macros.protein / state.settings.proteinTarget) * 100));
@@ -505,36 +562,79 @@
     el.innerHTML = `
       ${week >= 2 && state.settings.tonightLightMode ? `
         <div class="info-banner">
-          <div class="row-between" style="align-items:flex-start;">
-            <div>
-              <strong>Week ${week} Graduation Ready!</strong><br/>
-              You finished Week 1's ramp-in. Ready to switch from 2 sets to full 3-set working volume?
-            </div>
-          </div>
+          <strong>Week ${week} Graduation Ready!</strong><br/>
+          You finished Week 1's ramp-in. Ready to switch from 2 sets to full 3-set volume?
           <button type="button" class="btn btn-primary btn-sm" id="graduate-week2-btn" style="margin-top:8px;">Upgrade to Full 3 Sets ✓</button>
         </div>
       ` : ''}
 
       <div class="card card-hero">
-        <div class="card-eyebrow">${workedOutToday ? 'Session Logged Today ✓' : (week === 1 ? 'Start Tonight • Light Technique Phase' : 'Up Next In Your Split')}</div>
-        <div class="row-between" style="align-items:flex-start;">
+        <div class="card-eyebrow">
+          ${inProgress ? `In Progress • ${inProgress.doneSets}/${inProgress.totalSets} sets done` : (workedOutToday ? 'Session Logged Today ✓' : (week === 1 ? 'Start Tonight • Light Technique Phase' : 'Up Next In Your Split'))}
+        </div>
+        <div class="row-between" style="align-items:flex-start;margin-bottom:12px;">
           <div>
             <h2 style="margin:0;font-size:19px;font-weight:750;">${esc(nextW.title)}</h2>
             <p class="muted" style="margin:4px 0 0;">${esc(nextW.subtitle)} • ${esc(nextW.duration)}</p>
           </div>
           <span class="badge badge-mint">${state.settings.tonightLightMode ? '2-Set Ramp' : '3 Sets'}</span>
         </div>
-        <ul class="bullet-list" style="margin:10px 0 12px;">
-          <li><strong>Warm-up:</strong> 8 min desk-worker mobility + easy bike</li>
-          ${nextW.exercises.map((ex) => {
-            const setCount = state.settings.tonightLightMode && ex.sets > 2 ? 2 : ex.sets;
-            return `<li>${esc(ex.name)} — <span class="num">${setCount} × ${esc(ex.repRange)}</span></li>`;
-          }).join('')}
-          ${nextW.cardioFinisher ? `<li><strong>Finisher:</strong> ${esc(nextW.cardioFinisher.name)} (${nextW.cardioFinisher.durationMin} min)</li>` : ''}
-        </ul>
         <button type="button" class="btn btn-primary" data-start-workout="${nextW.id}">
-          ${workedOutToday ? 'Open Next Workout →' : 'Start Workout Now →'}
+          ${inProgress ? `Resume Workout (${inProgress.doneSets}/${inProgress.totalSets}) →` : (workedOutToday ? 'Open Next Workout →' : 'Start Workout Now →')}
         </button>
+        <details data-acc-key="todayLineup" ${uiOpen.todayLineup ? 'open' : ''} style="margin-top:10px;background:rgba(0,0,0,0.22);">
+          <summary><span>Preview Tonight's ${nextW.exercises.length} Exercises</span><span>▾</span></summary>
+          <ul class="bullet-list">
+            <li><strong>Warm-up:</strong> 8 min desk-worker mobility + easy bike</li>
+            ${nextW.exercises.map((ex) => {
+              const setCount = state.settings.tonightLightMode && ex.sets > 2 ? 2 : ex.sets;
+              return `<li>${esc(ex.name)} — <span class="num">${setCount} × ${esc(ex.repRange)}</span></li>`;
+            }).join('')}
+            ${nextW.cardioFinisher ? `<li><strong>Finisher:</strong> ${esc(nextW.cardioFinisher.name)} (${nextW.cardioFinisher.durationMin} min)</li>` : ''}
+          </ul>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Today's Macros</h3>
+          <button type="button" class="btn btn-secondary btn-sm" data-goto-tab="nutrition">+ Log Food</button>
+        </div>
+        <div class="macro-grid">
+          <div class="macro-box">
+            <div class="row-between">
+              <span class="small muted">Calories</span>
+              <span class="badge badge-amber num">${calPct}%</span>
+            </div>
+            <div class="macro-val">${macros.calories} <span class="small muted">/ ${state.settings.caloriesTarget}</span></div>
+            <div class="macro-target num">${calLeft} kcal left</div>
+            <div class="bar-track"><div class="bar-fill bar-cal" style="width:${calPct}%"></div></div>
+          </div>
+          <div class="macro-box">
+            <div class="row-between">
+              <span class="small muted">Protein</span>
+              <span class="badge badge-mint num">${proPct}%</span>
+            </div>
+            <div class="macro-val">${macros.protein}g <span class="small muted">/ ${state.settings.proteinTarget}g</span></div>
+            <div class="macro-target num">${proLeft}g left</div>
+            <div class="bar-track"><div class="bar-fill bar-pro" style="width:${proPct}%"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Hydration Meter</h3>
+          <span class="badge badge-mint num">${(waterMl / 1000).toFixed(2)} / ${(waterTarget / 1000).toFixed(1)} L</span>
+        </div>
+        <div class="bar-track" style="margin-top:0;"><div class="bar-fill bar-pro" style="width:${waterPct}%"></div></div>
+        <div class="water-card-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-add-water="-250">−250ml</button>
+          <div class="row-gap">
+            <button type="button" class="btn btn-secondary btn-sm" data-add-water="250">+250ml</button>
+            <button type="button" class="btn btn-primary btn-sm" data-add-water="500" style="width:auto;">+500ml</button>
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -556,54 +656,6 @@
         </div>
       </div>
 
-      <details data-acc-key="wrapToday" ${uiOpen.wrapToday ? 'open' : ''}>
-        <summary>
-          <span>Before &amp; After Your Workout</span>
-          <span class="badge badge-violet">Evening Guide</span>
-        </summary>
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <div>
-            <div class="small" style="font-weight:700;color:var(--mint);margin-bottom:4px;">PRE-WORKOUT PREP</div>
-            <ul class="bullet-list">
-              ${DATA.workoutWrapAround.pre.map((item) => `<li>${esc(item)}</li>`).join('')}
-            </ul>
-          </div>
-          <div>
-            <div class="small" style="font-weight:700;color:var(--cyan);margin-bottom:4px;">POST-WORKOUT RECOVERY</div>
-            <ul class="bullet-list">
-              ${DATA.workoutWrapAround.post.map((item) => `<li>${esc(item)}</li>`).join('')}
-            </ul>
-          </div>
-        </div>
-      </details>
-
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Today's Macros</h3>
-          <button type="button" class="btn btn-secondary btn-sm" data-goto-tab="nutrition">+ Log Food</button>
-        </div>
-        <div class="macro-grid">
-          <div class="macro-box">
-            <div class="row-between">
-              <span class="small muted">Calories</span>
-              <span class="badge badge-amber num">${calPct}%</span>
-            </div>
-            <div class="macro-val">${macros.calories} <span class="small muted">/ ${state.settings.caloriesTarget}</span></div>
-            <div class="macro-target num">${calLeft} kcal remaining</div>
-            <div class="bar-track"><div class="bar-fill bar-cal" style="width:${calPct}%"></div></div>
-          </div>
-          <div class="macro-box">
-            <div class="row-between">
-              <span class="small muted">Protein</span>
-              <span class="badge badge-mint num">${proPct}%</span>
-            </div>
-            <div class="macro-val">${macros.protein}g <span class="small muted">/ ${state.settings.proteinTarget}g</span></div>
-            <div class="macro-target num">${proLeft}g protein left</div>
-            <div class="bar-track"><div class="bar-fill bar-pro" style="width:${proPct}%"></div></div>
-          </div>
-        </div>
-      </div>
-
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Foot Check-In (Plantar Fasciitis)</h3>
@@ -617,6 +669,23 @@
         </div>
         ${footScore >= 3 ? `<p class="small" style="margin:10px 0 0;color:var(--rose);">Foot-Safe Protection Mode is active in your Workout tab (auto-skips calf raises &amp; offers seated leg swaps).</p>` : ''}
       </div>
+
+      <details data-acc-key="wrapToday" ${uiOpen.wrapToday ? 'open' : ''}>
+        <summary>
+          <span>Before &amp; After Your Workout</span>
+          <span class="badge badge-violet">Evening Guide</span>
+        </summary>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <div class="small" style="font-weight:700;color:var(--mint);margin-bottom:4px;">PRE-WORKOUT PREP</div>
+            <ul class="bullet-list">${DATA.workoutWrapAround.pre.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+          </div>
+          <div>
+            <div class="small" style="font-weight:700;color:var(--cyan);margin-bottom:4px;">POST-WORKOUT RECOVERY</div>
+            <ul class="bullet-list">${DATA.workoutWrapAround.post.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+          </div>
+        </div>
+      </details>
 
       <div class="card">
         <div class="card-header">
@@ -679,12 +748,15 @@
       ` : ''}
 
       <div class="card">
-        <div class="row-between">
+        <div class="row-between" style="align-items:flex-start;">
           <div>
             <h2 class="card-title" style="font-size:17px;">${esc(workout.title)}</h2>
             <p class="muted small" style="margin:3px 0 0;">${esc(workout.subtitle)}</p>
           </div>
-          <span class="badge badge-mint num">${doneSets}/${totalSets} sets</span>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;">
+            <span class="badge badge-mint num">${doneSets}/${totalSets} sets</span>
+            ${draft.startedAt ? `<span id="elapsed-clock" class="elapsed-pill">${formatMMSS((Date.now() - draft.startedAt) / 1000)} elapsed</span>` : ''}
+          </div>
         </div>
         <div class="toggle-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
           <div>
@@ -703,15 +775,11 @@
         <div style="display:flex;flex-direction:column;gap:10px;">
           <div>
             <div class="small" style="font-weight:700;color:var(--mint);margin-bottom:4px;">BEFORE YOU LIFT</div>
-            <ul class="bullet-list">
-              ${DATA.workoutWrapAround.pre.map((item) => `<li>${esc(item)}</li>`).join('')}
-            </ul>
+            <ul class="bullet-list">${DATA.workoutWrapAround.pre.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
           </div>
           <div>
             <div class="small" style="font-weight:700;color:var(--cyan);margin-bottom:4px;">RIGHT AFTER</div>
-            <ul class="bullet-list">
-              ${DATA.workoutWrapAround.post.map((item) => `<li>${esc(item)}</li>`).join('')}
-            </ul>
+            <ul class="bullet-list">${DATA.workoutWrapAround.post.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
           </div>
         </div>
       </details>
@@ -737,9 +805,13 @@
       ${resolvedList.map((ex, exIdx) => {
         const sets = draft.exercises[ex.id] || [];
         const prev = getLastExerciseLog(ex.id);
-        const readyUp = isReadyForWeightIncrease(ex.id, ex.repRange);
+        const nudge = getProgressionNudge(ex);
+        const colMeta = getWeightColumnMeta(ex.weightMode);
+        const isBW = ex.weightMode === 'bodyweight';
         const autoSkipped = footProtection && ex.autoSkipWhenFootSore && !draft.footOverride[ex.baseId];
         const demoUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(ex.demoQuery || ex.name + ' proper form')}`;
+        const savedNote = state.exerciseNotes[ex.id] || '';
+        const { min: minRep } = parseRepBounds(ex.repRange);
 
         if (autoSkipped) {
           return `
@@ -760,11 +832,11 @@
             <div class="exercise-top">
               <div>
                 <h3 class="exercise-name">${exIdx + 1}. ${esc(ex.name)}</h3>
-                <div class="exercise-meta">Target: ${sets.length} × ${esc(ex.repRange)} • Rest ${formatMMSS(ex.restSec)}</div>
+                <div class="exercise-meta">Target: ${sets.length} × ${esc(ex.repRange)}${ex.weightMode === 'cardio' ? ' min' : ''} • Rest ${formatMMSS(ex.restSec)}</div>
               </div>
               <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
                 ${ex.footSafe ? `<span class="badge badge-mint">Foot-Safe</span>` : ''}
-                ${readyUp ? `<span class="badge badge-amber">🔥 +5 lbs ready</span>` : ''}
+                ${nudge ? `<span class="badge badge-amber">${esc(nudge)}</span>` : ''}
               </div>
             </div>
 
@@ -789,26 +861,33 @@
 
             <div class="cue-box">${esc(ex.cue)}</div>
 
+            <input type="text" class="setup-note-input" data-setup-note="${esc(ex.id)}"
+              placeholder="Machine / seat note (saved for next time, e.g., Seat #4, notch 2)" value="${esc(savedNote)}" />
+
             <div class="set-table">
               <div class="set-head">
                 <span>Set</span>
                 <span>Prev</span>
-                <span>lbs</span>
-                <span>Reps</span>
+                <span>${esc(colMeta.col)}</span>
+                <span>${esc(colMeta.repCol)}</span>
                 <span>Done</span>
               </div>
               ${sets.map((s, sIdx) => {
-                const p = prev && prev[sIdx] ? `${prev[sIdx].weight || '-'}×${prev[sIdx].reps || '-'}` : '—';
+                const p = prev && prev[sIdx]
+                  ? (isBW ? `BW×${prev[sIdx].reps || '-'}` : `${prev[sIdx].weight || '-'}×${prev[sIdx].reps || '-'}`)
+                  : '—';
                 return `
                   <div class="set-row ${s.done ? 'completed' : ''}">
                     <div class="set-num">${sIdx + 1}</div>
                     <div class="set-prev">${esc(p)}</div>
-                    <input type="number" inputmode="decimal" step="0.5" placeholder="0" class="set-input"
-                      data-ex-id="${ex.id}" data-set-idx="${sIdx}" data-field="weight" value="${esc(s.weight)}" />
-                    <input type="number" inputmode="numeric" placeholder="${esc(String(ex.repRange).split('–')[0])}" class="set-input"
+                    ${isBW ? `<div class="bw-chip">BW</div>` : `
+                      <input type="number" inputmode="decimal" step="0.5" placeholder="0" class="set-input"
+                        data-ex-id="${ex.id}" data-set-idx="${sIdx}" data-field="weight" value="${esc(s.weight)}" />
+                    `}
+                    <input type="number" inputmode="numeric" placeholder="${minRep}" class="set-input"
                       data-ex-id="${ex.id}" data-set-idx="${sIdx}" data-field="reps" value="${esc(s.reps)}" />
                     <button type="button" class="set-done-btn"
-                      data-toggle-set="${ex.id}" data-set-idx="${sIdx}" data-rest="${ex.restSec}">
+                      data-toggle-set="${ex.id}" data-set-idx="${sIdx}" data-rest="${ex.restSec}" data-default-rep="${minRep}">
                       ${s.done ? '✓' : '○'}
                     </button>
                   </div>
@@ -885,7 +964,6 @@
       return true;
     });
 
-    // Smart "Close Your Protein Gap" picks
     const gapPicks = proLeft >= 15
       ? filteredStaples
           .filter((s) => s.protein >= 15 && s.calories <= Math.max(260, calLeft + 80))
@@ -946,6 +1024,7 @@
           <h3 class="card-title">1-Tap Indian Staples</h3>
           ${hasYesterday ? `<button type="button" class="btn btn-secondary btn-sm" id="copy-yesterday-btn">Copy Yesterday</button>` : `<span class="small muted">Tap to log</span>`}
         </div>
+        <input id="staple-search-input" class="search-input" type="search" placeholder="Search staples (e.g., paneer, dal, oil, egg...)" value="${esc(stapleSearchQuery)}" />
         <div class="day-pills" style="margin-bottom:8px;">
           <button type="button" class="day-pill ${(state.stapleFilter || 'all') === 'all' ? 'active' : ''}" data-staple-filter="all">All</button>
           <button type="button" class="day-pill ${state.stapleFilter === 'veg' ? 'active' : ''}" data-staple-filter="veg">Pure Veg</button>
@@ -956,13 +1035,14 @@
             <button type="button" class="portion-btn ${mult === m ? 'active' : ''}" data-portion-mult="${m}">${m}×</button>
           `).join('')}
         </div>
-        <div class="staple-grid">
+        <div class="staple-grid" id="staple-grid">
           ${filteredStaples.map((s) => {
             const pCal = Math.round(s.calories * mult);
             const pPro = Math.round(s.protein * mult);
             const isCustom = String(s.id).startsWith('custom_');
+            const matchesSearch = !stapleSearchQuery || s.name.toLowerCase().includes(stapleSearchQuery.toLowerCase());
             return `
-              <div class="staple-card-wrap">
+              <div class="staple-card-wrap ${matchesSearch ? '' : 'hidden'}" data-search-name="${esc(s.name.toLowerCase())}">
                 <button type="button" class="staple-btn" style="width:100%;" data-quick-staple="${esc(s.id)}">
                   <span class="staple-name" style="${isCustom ? 'padding-right:22px;' : ''}">${esc(s.name)}</span>
                   <span class="staple-meta">${pPro}g P • ${pCal} kcal${mult !== 1 ? ` (${mult}×)` : ''}${s.tag && s.tag !== 'Veg' ? ` • ${esc(s.tag)}` : ''}</span>
@@ -1044,11 +1124,14 @@
           <div class="log-list">
             ${meals.map((m) => `
               <div class="log-row">
-                <div>
+                <div style="flex:1;">
                   <div class="log-name">${esc(m.name)}</div>
                   <div class="log-sub">${m.protein}g P • ${m.calories} kcal${m.carbs || m.fats ? ` • ${m.carbs}g C / ${m.fats}g F` : ''}</div>
                 </div>
-                <button type="button" class="icon-btn" data-delete-meal="${esc(m.id)}" aria-label="Remove meal">✕</button>
+                <div class="row-gap">
+                  <button type="button" class="icon-btn" data-dup-meal="${esc(m.id)}" title="Add another serving" aria-label="Add another serving">+</button>
+                  <button type="button" class="icon-btn" data-delete-meal="${esc(m.id)}" aria-label="Remove meal">✕</button>
+                </div>
               </div>
             `).join('')}
           </div>
@@ -1121,6 +1204,17 @@
       coachMsg = 'Scale is dropping fairly fast. If energy feels low in evening lifts, add +150 kcal/day (mostly carbs pre-workout).';
     }
 
+    // 7-day protein & calorie adherence
+    const weekDays = getCurrentWeekDates();
+    const loggedMacroDays = weekDays.map((d) => ({ ...d, m: getDayMacros(d.iso) }));
+    const activeMacroDays = loggedMacroDays.filter((d) => d.m.calories > 0);
+    const avgPro = activeMacroDays.length
+      ? Math.round(activeMacroDays.reduce((a, d) => a + d.m.protein, 0) / activeMacroDays.length)
+      : 0;
+    const avgCal = activeMacroDays.length
+      ? Math.round(activeMacroDays.reduce((a, d) => a + d.m.calories, 0) / activeMacroDays.length)
+      : 0;
+
     const liftsMap = getLoggedLiftsMap();
     const liftEntries = Array.from(liftsMap.values());
     if (liftEntries.length && (!state.selectedProgressLift || !liftsMap.has(state.selectedProgressLift))) {
@@ -1129,6 +1223,20 @@
     const activeLift = liftsMap.get(state.selectedProgressLift);
 
     el.innerHTML = `
+      ${lastSavedRecap ? `
+        <div class="recap-banner">
+          <div class="row-between">
+            <span class="card-eyebrow" style="margin:0;">Session Complete!</span>
+            <button type="button" class="pill-btn" id="dismiss-recap-btn">Done</button>
+          </div>
+          <h3 style="margin:6px 0 4px;font-size:17px;">${esc(lastSavedRecap.title)}</h3>
+          <p class="small" style="margin:0;color:#d1fae5;">
+            ${lastSavedRecap.setsDone} sets completed${lastSavedRecap.durationMin ? ` • ${lastSavedRecap.durationMin} min` : ''}${lastSavedRecap.volume ? ` • ${lastSavedRecap.volume.toLocaleString()} lb total volume` : ''}.
+            Next up: <strong>${esc(getNextRecommendedWorkout().shortName)}</strong>!
+          </p>
+        </div>
+      ` : ''}
+
       <div class="stat-strip">
         <div class="stat-box">
           <div class="stat-box-val">${avgW ? avgW.toFixed(1) : '—'} <span class="small muted">lb</span></div>
@@ -1151,14 +1259,33 @@
 
       <div class="card">
         <div class="card-header">
+          <h3 class="card-title">Weekly Protein Adherence</h3>
+          <span class="small muted num">${activeMacroDays.length ? `Avg ${avgPro}g P • ${avgCal} kcal` : 'Start logging'}</span>
+        </div>
+        <div class="adherence-strip">
+          ${loggedMacroDays.map((d) => {
+            const pct = d.m.protein / Math.max(1, state.settings.proteinTarget);
+            const cls = pct >= 0.9 ? 'hit' : (pct >= 0.65 ? 'partial' : '');
+            return `
+              <div class="adherence-day ${cls}">
+                <div class="week-day-lbl">${d.label}</div>
+                <div class="small num" style="font-weight:750;margin-top:3px;">${d.m.protein ? `${d.m.protein}g` : '—'}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
           <h3 class="card-title">Strength Progression (Per Lift)</h3>
-          <span class="small muted">Top set weight</span>
+          <span class="small muted">Best set weight</span>
         </div>
         ${liftEntries.length === 0 ? `<p class="muted small" style="margin:0;">Save your first weighted workout tonight to unlock per-lift strength charts.</p>` : `
           <select id="progress-lift-select" aria-label="Select lift to chart">
             ${liftEntries.map((l) => `<option value="${esc(l.id)}" ${l.id === state.selectedProgressLift ? 'selected' : ''}>${esc(l.name)} (${l.points.length}×)</option>`).join('')}
           </select>
-          ${renderSparkChart(activeLift ? activeLift.points : [], 'lbs', '#a78bfa', 'grad-lift')}
+          ${renderSparkChart(activeLift ? activeLift.points : [], activeLift ? activeLift.unit : 'lbs', '#a78bfa', 'grad-lift')}
         `}
       </div>
 
@@ -1188,22 +1315,35 @@
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Workout History</h3>
+          <h3 class="card-title">Workout History (Tap to Expand)</h3>
           <span class="small muted">${state.workoutHistory.length} saved</span>
         </div>
         ${state.workoutHistory.length === 0 ? `<p class="muted" style="margin:0;">Complete your first workout tonight to start tracking strength progression!</p>` : `
           <div class="log-list">
             ${state.workoutHistory.slice(0, 15).map((s) => {
               const setsDone = (s.exercises || []).reduce((acc, ex) => acc + ex.sets.filter((x) => x.done).length, 0);
-              const vol = (s.exercises || []).reduce((acc, ex) => acc + ex.sets.reduce((a, x) => a + (x.done ? (Number(x.weight) || 0) * (Number(x.reps) || 0) : 0), 0), 0);
+              const vol = calcSessionVolume(s);
               return `
-                <div class="log-row">
-                  <div>
-                    <div class="log-name">${esc(s.title)}</div>
-                    <div class="log-sub">${esc(formatDateNice(s.date))} (${s.date}) • ${setsDone} sets${vol ? ` • ${vol.toLocaleString()} lb vol` : ''}${s.cardioDone ? ' • +Zone 2' : ''}</div>
+                <details class="history-card">
+                  <summary style="align-items:center;">
+                    <div style="flex:1;padding-right:8px;">
+                      <div class="log-name">${esc(s.title)}</div>
+                      <div class="log-sub">${esc(formatDateNice(s.date))} (${s.date}) • ${setsDone} sets${s.durationMin ? ` • ${s.durationMin}m` : ''}${vol ? ` • ${vol.toLocaleString()} lb` : ''}${s.cardioDone ? ' • +Z2' : ''}</div>
+                    </div>
+                    <span class="small muted">▾</span>
+                  </summary>
+                  <div class="history-detail">
+                    ${(s.exercises || []).map((ex) => {
+                      const done = (ex.sets || []).filter((x) => x.done);
+                      if (!done.length) return '';
+                      const summary = done.map((x) => ex.weightMode === 'bodyweight' ? `BW×${x.reps}` : `${x.weight || 0}×${x.reps}`).join(', ');
+                      return `<div><strong>${esc(ex.name)}:</strong> <span class="num">${esc(summary)}</span></div>`;
+                    }).join('')}
+                    <div style="margin-top:6px;">
+                      <button type="button" class="btn btn-danger btn-sm" data-delete-session="${esc(s.id)}">Delete Session</button>
+                    </div>
                   </div>
-                  <button type="button" class="icon-btn" data-delete-session="${esc(s.id)}" aria-label="Delete session">✕</button>
-                </div>
+                </details>
               `;
             }).join('')}
           </div>
@@ -1249,10 +1389,22 @@
       </div>
 
       <details open>
+        <summary><span>First-Timer Gym Survival Guide</span><span>▾</span></summary>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${(DATA.beginnerFaq || []).map((item) => `
+            <div>
+              <div class="small" style="font-weight:700;color:var(--mint);">${esc(item.q)}</div>
+              <div class="small muted" style="margin-top:2px;line-height:1.45;">${esc(item.a)}</div>
+            </div>
+          `).join('')}
+        </div>
+      </details>
+
+      <details>
         <summary><span>How to Progress (Double Progression)</span><span>▾</span></summary>
         <ul class="bullet-list">
           <li><strong>Weeks 1–2:</strong> Leave 3–4 reps in the tank on every set. Learn form and build the evening habit.</li>
-          <li><strong>Week 3+:</strong> Work 1–2 reps shy of technical failure. Once you hit the top of the rep range on all sets cleanly, RecompOS will automatically show a <strong>🔥 +5 lbs ready</strong> badge!</li>
+          <li><strong>Week 3+:</strong> Once you hit the top of the rep range on all sets cleanly, RecompOS shows a <strong>🔥 +5 lbs ready</strong> badge (or <strong>−5 lb assist</strong> on Assisted Pull-Up!).</li>
         </ul>
       </details>
 
@@ -1267,7 +1419,8 @@
       <details>
         <summary><span>Indian Ordering-Out &amp; Evening Rules</span><span>▾</span></summary>
         <ul class="bullet-list">
-          <li>Pick tandoori/tikka grills (paneer tikka, tandoori chicken, soya chaap), dal tadka over dal makhani, and phulkas/tandoori roti over butter naan.</li>
+          <li>Don't forget cooking oil/ghee! Tap <strong>Cooking Oil / Ghee (1 tbsp)</strong> in Macros if meals were cooked with generous oil.</li>
+          <li>Ordering out: pick tandoori/tikka grills, dal tadka over dal makhani, and phulkas/tandoori roti over butter naan.</li>
           <li>No caffeine after 2–3 PM so evening lifts don’t cut into your 7.5-hour sleep goal.</li>
         </ul>
       </details>
@@ -1346,7 +1499,6 @@
       return;
     }
 
-    // Rest timer controls
     if (target.dataset.timerAdjust) {
       adjustRestTimer(Number(target.dataset.timerAdjust));
       return;
@@ -1365,8 +1517,23 @@
       return;
     }
 
+    if (target.dataset.addWater) {
+      const today = todayISO();
+      const cur = state.waterByDate[today] || 0;
+      const next = Math.max(0, Math.min(6000, cur + Number(target.dataset.addWater)));
+      state.waterByDate[today] = next;
+      saveState();
+      renderToday();
+      return;
+    }
+
     if (target.dataset.startWorkout) {
       state.selectedWorkoutId = target.dataset.startWorkout;
+      const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
+      if (workout) {
+        const draft = getDraftForWorkout(workout);
+        if (!draft.startedAt) draft.startedAt = Date.now();
+      }
       saveState();
       switchTab('workout');
       return;
@@ -1409,9 +1576,10 @@
     if (target.dataset.toggleWarmup !== undefined) {
       const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
       const draft = getDraftForWorkout(workout);
+      if (!draft.startedAt) draft.startedAt = Date.now();
       const idx = target.dataset.toggleWarmup;
       draft.warmupDone[idx] = !draft.warmupDone[idx];
-      uiOpen.warmup = true; // Keep accordion open!
+      uiOpen.warmup = true;
       saveState();
       renderWorkout();
       return;
@@ -1446,10 +1614,28 @@
       unlockAudio();
       const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
       const draft = getDraftForWorkout(workout);
+      if (!draft.startedAt) draft.startedAt = Date.now();
       const exId = target.dataset.toggleSet;
       const idx = Number(target.dataset.setIdx);
-      const setObj = draft.exercises[exId][idx];
+      const arr = draft.exercises[exId];
+      const setObj = arr[idx];
       setObj.done = !setObj.done;
+
+      // Smart gym auto-fill when completing a set
+      if (setObj.done) {
+        if (!setObj.reps) {
+          const prevReps = idx > 0 && arr[idx - 1].reps ? arr[idx - 1].reps : (target.dataset.defaultRep || '10');
+          setObj.reps = String(prevReps);
+        }
+        if (setObj.weight !== '') {
+          for (let j = idx + 1; j < arr.length; j++) {
+            if (!arr[j].done && arr[j].weight === '') {
+              arr[j].weight = setObj.weight;
+            }
+          }
+        }
+      }
+
       saveState();
       renderWorkout();
       if (setObj.done) {
@@ -1534,24 +1720,39 @@
         showToast('Check off at least 1 set before saving!');
         return;
       }
+      const durationMin = draft.startedAt ? Math.max(1, Math.round((Date.now() - draft.startedAt) / 60000)) : null;
       const session = {
         id: `sess_${Date.now()}`,
         date: todayISO(),
         workoutId: workout.id,
         title: workout.title,
+        durationMin,
         cardioDone: !!draft.cardioDone,
         exercises: resolvedList.map((ex) => ({
           id: ex.id,
           name: ex.name,
+          weightMode: ex.weightMode || 'total',
           sets: (draft.exercises[ex.id] || []).map((s) => ({ ...s }))
         }))
       };
       state.workoutHistory.unshift(session);
+      lastSavedRecap = {
+        title: session.title,
+        setsDone: completedCount,
+        durationMin,
+        volume: calcSessionVolume(session)
+      };
       delete state.draftWorkouts[workout.id];
       stopRestTimer();
       saveState();
       showToast('Workout saved! Great session.');
       switchTab('progress');
+      return;
+    }
+
+    if (target.id === 'dismiss-recap-btn') {
+      lastSavedRecap = null;
+      renderProgress();
       return;
     }
 
@@ -1584,10 +1785,7 @@
       if (!prevMeals.length) return;
       state.mealsByDate[d] = state.mealsByDate[d] || [];
       prevMeals.forEach((m, i) => {
-        state.mealsByDate[d].push({
-          ...m,
-          id: `meal_${Date.now()}_${i}`
-        });
+        state.mealsByDate[d].push({ ...m, id: `meal_${Date.now()}_${i}` });
       });
       saveState();
       renderNutrition();
@@ -1646,6 +1844,20 @@
       saveState();
       renderNutrition();
       showToast(`Logged ${meal.slot} (+${meal.pro}g P)`);
+      return;
+    }
+
+    if (target.dataset.dupMeal) {
+      const d = state.selectedNutritionDate || todayISO();
+      const orig = (state.mealsByDate[d] || []).find((m) => m.id === target.dataset.dupMeal);
+      if (!orig) return;
+      state.mealsByDate[d].unshift({
+        ...orig,
+        id: `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+      });
+      saveState();
+      renderNutrition();
+      showToast(`Added +1 ${orig.name}`);
       return;
     }
 
@@ -1713,6 +1925,7 @@
       }
       confirmResetArmed = false;
       state = createDefaultState();
+      lastSavedRecap = null;
       saveState();
       renderCurrentView();
       showToast('All data reset');
@@ -1720,9 +1933,10 @@
     }
   });
 
-  // Live input updates for workout sets (preserves iOS keyboard focus)
+  // Live input handlers (zero re-render so keyboard stays smooth!)
   document.addEventListener('input', (e) => {
     const inp = e.target;
+
     if (inp.classList.contains('set-input') && inp.dataset.exId) {
       const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
       const draft = getDraftForWorkout(workout);
@@ -1732,6 +1946,22 @@
         draft.exercises[inp.dataset.exId][idx][field] = inp.value;
         saveState();
       }
+      return;
+    }
+
+    if (inp.dataset.setupNote) {
+      state.exerciseNotes[inp.dataset.setupNote] = inp.value;
+      saveState();
+      return;
+    }
+
+    if (inp.id === 'staple-search-input') {
+      stapleSearchQuery = inp.value;
+      const q = stapleSearchQuery.trim().toLowerCase();
+      document.querySelectorAll('#staple-grid .staple-card-wrap').forEach((card) => {
+        const hay = card.dataset.searchName || '';
+        card.classList.toggle('hidden', q !== '' && !hay.includes(q));
+      });
     }
   });
 
