@@ -1,5 +1,5 @@
 window.RECOMP_DATA = {
-  appVersion: '6.1',
+  appVersion: '6.2',
   staplesVersion: 3,
 
   defaultSettings: {

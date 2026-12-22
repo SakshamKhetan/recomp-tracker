@@ -1368,3 +1368,49 @@ details[open] summary {
 .coach-result.good { border-color: rgba(16, 185, 129, 0.5); }
 .coach-result.tweak { border-color: rgba(245, 158, 11, 0.5); }
 .coach-result.fix { border-color: rgba(251, 113, 133, 0.5); }
+
+/* v6.2 Additions: Segmented Macros Tabs & Compact Macro Strip */
+.seg-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 4px;
+}
+
+.seg-btn {
+  padding: 8px 6px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.seg-btn.active {
+  background: var(--surface-3);
+  color: var(--text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.micro-macro-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.link-toggle {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  padding: 4px 0;
+}

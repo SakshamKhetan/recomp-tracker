@@ -81,8 +81,10 @@
     error: '',
     photoPreviewUrl: '',
     result: null,
-    sourceLabel: ''
+    sourceLabel: '',
+    manualOpen: false
   };
+  let nutritionSubTab = 'log'; // 'log' | 'staples' | 'plans'
 
   const AI_DAILY_LIMITS = { food: 15, form: 15, maxAutoLoopChecks: 4 };
 
@@ -850,6 +852,7 @@
         recordAiCall('food');
         aiFoodState.result = data.estimate;
         aiFoodState.sourceLabel = 'Gemini 3.5 Flash Lite';
+        aiFoodState.manualOpen = true;
         aiFoodState.loading = false;
         renderNutrition();
         applyEstimateToCustomForm(data.estimate);
@@ -863,6 +866,7 @@
         if (offline) {
           aiFoodState.result = offline;
           aiFoodState.sourceLabel = 'Instant Indian Lookup';
+          aiFoodState.manualOpen = true;
           aiFoodState.loading = false;
           renderNutrition();
           applyEstimateToCustomForm(offline);
@@ -877,6 +881,7 @@
         if (offline) {
           aiFoodState.result = offline;
           aiFoodState.sourceLabel = 'Instant Indian Lookup';
+          aiFoodState.manualOpen = true;
           aiFoodState.loading = false;
           renderNutrition();
           applyEstimateToCustomForm(offline);
@@ -1712,192 +1717,185 @@
             <div class="macro-target num">${proLeft}g left</div>
             <div class="bar-track"><div class="bar-fill bar-pro" style="width:${proPct}%"></div></div>
           </div>
-          <div class="macro-box">
-            <div class="small muted">Carbs</div>
-            <div class="macro-val">${totals.carbs}g <span class="small muted">/ ${state.settings.carbsTarget}g</span></div>
-            <div class="bar-track"><div class="bar-fill bar-carb" style="width:${carbPct}%"></div></div>
-          </div>
-          <div class="macro-box">
-            <div class="small muted">Fats</div>
-            <div class="macro-val">${totals.fats}g <span class="small muted">/ ${state.settings.fatsTarget}g</span></div>
-            <div class="bar-track"><div class="bar-fill bar-fat" style="width:${fatPct}%"></div></div>
-          </div>
+        </div>
+        <div class="micro-macro-row">
+          <span>Carbs: <strong>${totals.carbs}g</strong> / ${state.settings.carbsTarget}g</span>
+          <span>Fats: <strong>${totals.fats}g</strong> / ${state.settings.fatsTarget}g</span>
         </div>
       </div>
 
+      <!-- Unified Log Food Card (AI Estimate + Photo/Label Scan + Editable/Manual Custom Entry) -->
       <div class="card ai-scanner-card">
         <div class="card-header">
-          <h3 class="card-title">✨ AI Smart Food &amp; Label Scanner</h3>
+          <h3 class="card-title">Log Any Meal or Takeout</h3>
           <span class="badge badge-mint num">AI ${getTodayAiUsage().food || 0}/${AI_DAILY_LIMITS.food} today</span>
         </div>
-        <p class="muted small" style="margin:0 0 10px;">
-          Type what you ate (e.g., <em>"1 cup paneer bhurji + 2 rotis"</em>) OR snap a photo of a meal or packaged roti/food nutrition label to auto-fill macros!
-        </p>
         <form id="ai-food-form" style="display:flex;flex-direction:column;gap:8px;">
           <input id="ai-food-input" class="text-input" type="text"
-            placeholder="e.g., 1 cup paneer bhurji, or 1 roti (with label photo)" value="${esc(aiFoodState.inputText)}" />
+            placeholder="e.g., 1 cup paneer bhurji + 2 rotis, or takeout..." value="${esc(aiFoodState.inputText)}" />
           <div class="row-gap">
             <button type="submit" class="btn btn-primary" style="flex:1;" ${aiFoodState.loading ? 'disabled' : ''}>
-              ${aiFoodState.loading ? 'Estimating…' : '✨ Auto-Estimate Macros'}
+              ${aiFoodState.loading ? 'Estimating…' : '✨ AI Estimate'}
             </button>
             <label class="camera-label-btn">
-              📷 Snap Photo / Label
+              📷 Photo / Label
               <input type="file" id="ai-food-photo-input" accept="image/*" style="display:none;" />
             </label>
           </div>
         </form>
+        <div class="row-between" style="margin-top:8px;">
+          <button type="button" class="link-toggle" id="toggle-manual-entry-btn">
+            ${aiFoodState.manualOpen ? 'Hide macro fields ▴' : 'Enter or edit macros manually ▾'}
+          </button>
+          ${aiFoodState.result ? `<span class="badge badge-violet">${esc(aiFoodState.sourceLabel || 'Estimated')}</span>` : ''}
+        </div>
         ${aiFoodState.photoPreviewUrl ? `<img src="${aiFoodState.photoPreviewUrl}" alt="Scanned food" class="photo-thumb" />` : ''}
         ${aiFoodState.error ? `<div class="alert-banner" style="margin-top:8px;padding:8px 10px;font-size:12.5px;">${esc(aiFoodState.error)}</div>` : ''}
-        ${aiFoodState.result ? `
-          <div class="ai-preview-box">
-            <div class="row-between" style="margin-bottom:4px;">
-              <strong style="font-size:14px;">${esc(aiFoodState.result.name)}</strong>
-              <span class="badge badge-violet">${esc(aiFoodState.sourceLabel || 'Estimated')}</span>
+        ${aiFoodState.result?.servingNote ? `<p class="small muted" style="margin:8px 0 0;">${esc(aiFoodState.result.servingNote)}</p>` : ''}
+
+        ${aiFoodState.manualOpen ? `
+          <form id="custom-meal-form" class="form-grid" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+            <div class="form-field full">
+              <label for="meal-name">Meal Name</label>
+              <input id="meal-name" class="text-input" type="text" placeholder="e.g., Paneer Bhurji + 2 Rotis" value="${esc(aiFoodState.result?.name || '')}" required />
             </div>
-            <div class="num" style="font-size:15px;font-weight:750;color:var(--mint);margin-bottom:4px;">
-              ${aiFoodState.result.calories} kcal • ${aiFoodState.result.protein}g P • ${aiFoodState.result.carbs}g C • ${aiFoodState.result.fats}g F
+            <div class="form-field">
+              <label for="meal-cal">Calories (kcal)</label>
+              <input id="meal-cal" class="text-input" type="number" inputmode="numeric" placeholder="480" value="${aiFoodState.result ? aiFoodState.result.calories : ''}" required />
             </div>
-            ${aiFoodState.result.servingNote ? `<p class="small muted" style="margin:0 0 10px;">${esc(aiFoodState.result.servingNote)}</p>` : ''}
-            <div class="row-gap">
-              <button type="button" class="btn btn-primary btn-sm" id="ai-log-now-btn" style="flex:1;">+ Log to ${esc(formatDateNice(date))}</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="ai-save-staple-btn">★ Save as 1-Tap Staple</button>
+            <div class="form-field">
+              <label for="meal-pro">Protein (g)</label>
+              <input id="meal-pro" class="text-input" type="number" inputmode="numeric" placeholder="24" value="${aiFoodState.result ? aiFoodState.result.protein : ''}" required />
             </div>
-          </div>
+            <div class="form-field">
+              <label for="meal-carb">Carbs (g)</label>
+              <input id="meal-carb" class="text-input" type="number" inputmode="numeric" placeholder="42" value="${aiFoodState.result ? aiFoodState.result.carbs : ''}" />
+            </div>
+            <div class="form-field">
+              <label for="meal-fat">Fats (g)</label>
+              <input id="meal-fat" class="text-input" type="number" inputmode="numeric" placeholder="25" value="${aiFoodState.result ? aiFoodState.result.fats : ''}" />
+            </div>
+            <div class="form-field full row-gap" style="margin-top:4px;">
+              <button type="submit" class="btn btn-primary" style="flex:1;">+ Log to ${esc(formatDateNice(date))}</button>
+              <button type="button" class="btn btn-secondary" id="save-as-staple-btn">★ Save Staple</button>
+            </div>
+          </form>
         ` : ''}
       </div>
 
-      ${gapPicks.length ? `
-        <div class="card card-hero">
-          <div class="card-eyebrow">Close Your Protein Gap (${proLeft}g P • ${calLeft} kcal left)</div>
-          <p class="muted small" style="margin:0 0 8px;">Best high-protein picks that fit your remaining budget:</p>
-          <div class="row-gap" style="flex-wrap:wrap;">
-            ${gapPicks.map((s) => `
-              <button type="button" class="pill-btn" data-quick-staple="${esc(s.id)}" data-force-mult="1">
-                + ${esc(s.name.split('(')[0].trim())} (${s.protein}g P)
-              </button>
+      <!-- Clean Segmented Sub-Tabs (Zero Scroll Clutter) -->
+      <div class="seg-tabs" role="tablist">
+        <button type="button" class="seg-btn ${nutritionSubTab === 'log' ? 'active' : ''}" data-nutri-tab="log">Logged (${meals.length})</button>
+        <button type="button" class="seg-btn ${nutritionSubTab === 'staples' ? 'active' : ''}" data-nutri-tab="staples">Quick Staples</button>
+        <button type="button" class="seg-btn ${nutritionSubTab === 'plans' ? 'active' : ''}" data-nutri-tab="plans">Meal Plans</button>
+      </div>
+
+      ${nutritionSubTab === 'log' ? `
+        ${gapPicks.length ? `
+          <div class="card" style="padding:12px 14px;">
+            <div class="card-eyebrow" style="margin-bottom:6px;">Close Your Protein Gap (${proLeft}g P left)</div>
+            <div class="row-gap" style="flex-wrap:wrap;">
+              ${gapPicks.map((s) => `
+                <button type="button" class="pill-btn" data-quick-staple="${esc(s.id)}" data-force-mult="1">
+                  + ${esc(s.name.split('(')[0].trim())} (${s.protein}g P)
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">${esc(formatDateNice(date))}'s Food (${meals.length})</h3>
+            ${hasYesterday ? `<button type="button" class="btn btn-secondary btn-sm" id="copy-yesterday-btn">Copy Yesterday</button>` : ''}
+          </div>
+          ${meals.length === 0 ? `<p class="muted" style="margin:0;">Nothing logged for ${esc(formatDateNice(date))} yet. Type any meal above, snap a photo, or switch to <strong>Quick Staples</strong>.</p>` : `
+            <div class="log-list">
+              ${meals.map((m) => `
+                <div class="log-row">
+                  <div style="flex:1;">
+                    <div class="log-name">${esc(m.name)}</div>
+                    <div class="log-sub">${m.protein}g P • ${m.calories} kcal${m.carbs || m.fats ? ` • ${m.carbs}g C / ${m.fats}g F` : ''}</div>
+                  </div>
+                  <div class="row-gap">
+                    <button type="button" class="icon-btn" data-dup-meal="${esc(m.id)}" title="Add another serving" aria-label="Add another serving">+</button>
+                    <button type="button" class="icon-btn" data-delete-meal="${esc(m.id)}" aria-label="Remove meal">✕</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      ` : ''}
+
+      ${nutritionSubTab === 'staples' ? `
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">1-Tap Indian Staples</h3>
+            ${hasYesterday ? `<button type="button" class="btn btn-secondary btn-sm" id="copy-yesterday-btn">Copy Yesterday</button>` : `<span class="small muted">Tap to log</span>`}
+          </div>
+          <input id="staple-search-input" class="search-input" type="search" placeholder="Search staples (e.g., paneer, dal, oil, egg...)" value="${esc(stapleSearchQuery)}" />
+          <div class="day-pills" style="margin-bottom:8px;">
+            <button type="button" class="day-pill ${(state.stapleFilter || 'all') === 'all' ? 'active' : ''}" data-staple-filter="all">All</button>
+            <button type="button" class="day-pill ${state.stapleFilter === 'veg' ? 'active' : ''}" data-staple-filter="veg">Pure Veg</button>
+            <button type="button" class="day-pill ${state.stapleFilter === 'nonveg' ? 'active' : ''}" data-staple-filter="nonveg">Eggs &amp; Chicken</button>
+          </div>
+          <div class="portion-bar">
+            ${[0.5, 1, 1.5, 2].map((m) => `
+              <button type="button" class="portion-btn ${mult === m ? 'active' : ''}" data-portion-mult="${m}">${m}×</button>
             `).join('')}
+          </div>
+          <div class="staple-grid" id="staple-grid">
+            ${filteredStaples.map((s) => {
+              const pCal = Math.round(s.calories * mult);
+              const pPro = Math.round(s.protein * mult);
+              const isCustom = String(s.id).startsWith('custom_');
+              const matchesSearch = !stapleSearchQuery || s.name.toLowerCase().includes(stapleSearchQuery.toLowerCase());
+              return `
+                <div class="staple-card-wrap ${matchesSearch ? '' : 'hidden'}" data-search-name="${esc(s.name.toLowerCase())}">
+                  <button type="button" class="staple-btn" style="width:100%;" data-quick-staple="${esc(s.id)}">
+                    <span class="staple-name" style="${isCustom ? 'padding-right:22px;' : ''}">${esc(s.name)}</span>
+                    <span class="staple-meta">${pPro}g P • ${pCal} kcal${mult !== 1 ? ` (${mult}×)` : ''}${s.tag && s.tag !== 'Veg' ? ` • ${esc(s.tag)}` : ''}</span>
+                  </button>
+                  ${isCustom ? `<button type="button" class="staple-del" data-delete-staple="${esc(s.id)}" aria-label="Delete custom staple">✕</button>` : ''}
+                </div>
+              `;
+            }).join('')}
           </div>
         </div>
       ` : ''}
 
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">1-Tap Indian Staples</h3>
-          ${hasYesterday ? `<button type="button" class="btn btn-secondary btn-sm" id="copy-yesterday-btn">Copy Yesterday</button>` : `<span class="small muted">Tap to log</span>`}
-        </div>
-        <input id="staple-search-input" class="search-input" type="search" placeholder="Search staples (e.g., paneer, dal, oil, egg...)" value="${esc(stapleSearchQuery)}" />
-        <div class="day-pills" style="margin-bottom:8px;">
-          <button type="button" class="day-pill ${(state.stapleFilter || 'all') === 'all' ? 'active' : ''}" data-staple-filter="all">All</button>
-          <button type="button" class="day-pill ${state.stapleFilter === 'veg' ? 'active' : ''}" data-staple-filter="veg">Pure Veg</button>
-          <button type="button" class="day-pill ${state.stapleFilter === 'nonveg' ? 'active' : ''}" data-staple-filter="nonveg">Eggs &amp; Chicken</button>
-        </div>
-        <div class="portion-bar">
-          ${[0.5, 1, 1.5, 2].map((m) => `
-            <button type="button" class="portion-btn ${mult === m ? 'active' : ''}" data-portion-mult="${m}">${m}×</button>
-          `).join('')}
-        </div>
-        <div class="staple-grid" id="staple-grid">
-          ${filteredStaples.map((s) => {
-            const pCal = Math.round(s.calories * mult);
-            const pPro = Math.round(s.protein * mult);
-            const isCustom = String(s.id).startsWith('custom_');
-            const matchesSearch = !stapleSearchQuery || s.name.toLowerCase().includes(stapleSearchQuery.toLowerCase());
-            return `
-              <div class="staple-card-wrap ${matchesSearch ? '' : 'hidden'}" data-search-name="${esc(s.name.toLowerCase())}">
-                <button type="button" class="staple-btn" style="width:100%;" data-quick-staple="${esc(s.id)}">
-                  <span class="staple-name" style="${isCustom ? 'padding-right:22px;' : ''}">${esc(s.name)}</span>
-                  <span class="staple-meta">${pPro}g P • ${pCal} kcal${mult !== 1 ? ` (${mult}×)` : ''}${s.tag && s.tag !== 'Veg' ? ` • ${esc(s.tag)}` : ''}</span>
-                </button>
-                ${isCustom ? `<button type="button" class="staple-del" data-delete-staple="${esc(s.id)}" aria-label="Delete custom staple">✕</button>` : ''}
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Full-Day Indian Meal Plans</h3>
-          <span class="small muted">Tap + Log on any meal</span>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          ${(DATA.indianMealTemplates || []).map((tpl, idx) => `
-            <details data-acc-key="mealTpl_${idx}" ${uiOpen[`mealTpl_${idx}`] ? 'open' : ''}>
-              <summary>
-                <span>${esc(tpl.title)}</span>
-                <span class="badge ${idx === 0 ? 'badge-mint' : 'badge-amber'}">${esc(tpl.badge)}</span>
-              </summary>
-              <p class="small muted" style="margin:0 0 6px;">${esc(tpl.summary)}</p>
-              <div>
-                ${tpl.meals.map((m, mIdx) => `
-                  <div class="meal-tpl-row">
-                    <div style="flex:1;">
-                      <div class="small" style="font-weight:700;color:var(--text);">${esc(m.slot)}</div>
-                      <div class="small muted">${esc(m.item)}</div>
-                      <div class="small num" style="color:var(--mint);margin-top:2px;">${m.pro}g P • ${m.cal} kcal</div>
+      ${nutritionSubTab === 'plans' ? `
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Full-Day Indian Meal Plans</h3>
+            <span class="small muted">Tap + Log on any meal</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${(DATA.indianMealTemplates || []).map((tpl, idx) => `
+              <details data-acc-key="mealTpl_${idx}" ${uiOpen[`mealTpl_${idx}`] ? 'open' : ''}>
+                <summary>
+                  <span>${esc(tpl.title)}</span>
+                  <span class="badge ${idx === 0 ? 'badge-mint' : 'badge-amber'}">${esc(tpl.badge)}</span>
+                </summary>
+                <p class="small muted" style="margin:0 0 6px;">${esc(tpl.summary)}</p>
+                <div>
+                  ${tpl.meals.map((m, mIdx) => `
+                    <div class="meal-tpl-row">
+                      <div style="flex:1;">
+                        <div class="small" style="font-weight:700;color:var(--text);">${esc(m.slot)}</div>
+                        <div class="small muted">${esc(m.item)}</div>
+                        <div class="small num" style="color:var(--mint);margin-top:2px;">${m.pro}g P • ${m.cal} kcal</div>
+                      </div>
+                      <button type="button" class="btn btn-secondary btn-sm" data-log-template="${idx}:${mIdx}">+ Log</button>
                     </div>
-                    <button type="button" class="btn btn-secondary btn-sm" data-log-template="${idx}:${mIdx}">+ Log</button>
-                  </div>
-                `).join('')}
-              </div>
-            </details>
-          `).join('')}
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Log Custom Meal / Takeout</h3>
-        </div>
-        <form id="custom-meal-form" class="form-grid">
-          <div class="form-field full">
-            <label for="meal-name">Meal Name</label>
-            <input id="meal-name" class="text-input" type="text" placeholder="e.g., Paneer Tikka + 2 Rotis" required />
-          </div>
-          <div class="form-field">
-            <label for="meal-cal">Calories (kcal)</label>
-            <input id="meal-cal" class="text-input" type="number" inputmode="numeric" placeholder="550" required />
-          </div>
-          <div class="form-field">
-            <label for="meal-pro">Protein (g)</label>
-            <input id="meal-pro" class="text-input" type="number" inputmode="numeric" placeholder="38" required />
-          </div>
-          <div class="form-field">
-            <label for="meal-carb">Carbs (g, opt)</label>
-            <input id="meal-carb" class="text-input" type="number" inputmode="numeric" placeholder="50" />
-          </div>
-          <div class="form-field">
-            <label for="meal-fat">Fats (g, opt)</label>
-            <input id="meal-fat" class="text-input" type="number" inputmode="numeric" placeholder="18" />
-          </div>
-          <div class="form-field full row-gap" style="margin-top:4px;">
-            <button type="submit" class="btn btn-primary" style="flex:1;">+ Add to ${esc(formatDateNice(date))}</button>
-            <button type="button" class="btn btn-secondary" id="save-as-staple-btn">Save Staple</button>
-          </div>
-        </form>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Logged Food (${meals.length})</h3>
-        </div>
-        ${meals.length === 0 ? `<p class="muted" style="margin:0;">Nothing logged for ${esc(formatDateNice(date))} yet. Tap any staple or meal plan above.</p>` : `
-          <div class="log-list">
-            ${meals.map((m) => `
-              <div class="log-row">
-                <div style="flex:1;">
-                  <div class="log-name">${esc(m.name)}</div>
-                  <div class="log-sub">${m.protein}g P • ${m.calories} kcal${m.carbs || m.fats ? ` • ${m.carbs}g C / ${m.fats}g F` : ''}</div>
+                  `).join('')}
                 </div>
-                <div class="row-gap">
-                  <button type="button" class="icon-btn" data-dup-meal="${esc(m.id)}" title="Add another serving" aria-label="Add another serving">+</button>
-                  <button type="button" class="icon-btn" data-delete-meal="${esc(m.id)}" aria-label="Remove meal">✕</button>
-                </div>
-              </div>
+              </details>
             `).join('')}
           </div>
-        `}
-      </div>
+        </div>
+      ` : ''}
     `;
   }
 
@@ -2754,6 +2752,18 @@
     }
 
     // Nutrition actions
+    if (target.dataset.nutriTab) {
+      nutritionSubTab = target.dataset.nutriTab;
+      renderNutrition();
+      return;
+    }
+
+    if (target.id === 'toggle-manual-entry-btn') {
+      aiFoodState.manualOpen = !aiFoodState.manualOpen;
+      renderNutrition();
+      return;
+    }
+
     if (target.dataset.stapleFilter) {
       state.stapleFilter = target.dataset.stapleFilter;
       saveState();
@@ -3038,6 +3048,11 @@
         carbs: carb,
         fats: fat
       });
+      aiFoodState.result = null;
+      aiFoodState.photoPreviewUrl = '';
+      aiFoodState.inputText = '';
+      aiFoodState.manualOpen = false;
+      nutritionSubTab = 'log';
       saveState();
       renderNutrition();
       showToast(`Logged ${name} (+${pro}g P)`);
