@@ -1273,3 +1273,98 @@ details[open] summary {
   background: var(--surface-2);
   border: 1px solid var(--border);
 }
+
+/* v6 Additions: Science Pill & AI Smart Food / Photo Scanner */
+.science-note {
+  background: rgba(167, 139, 250, 0.09);
+  border-left: 3px solid var(--violet);
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: #ddd6fe;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.ai-scanner-card {
+  background: linear-gradient(145deg, #131b2b 0%, #17162a 65%, #111f24 100%);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+}
+
+.ai-preview-box {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.photo-thumb {
+  width: 100%;
+  max-height: 160px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  margin-top: 8px;
+}
+
+.camera-label-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 650;
+  background: var(--surface-2);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  color: var(--cyan);
+  cursor: pointer;
+}
+
+/* Form Coach Live Camera Modal */
+.coach-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(6, 8, 13, 0.94);
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  padding: 12px 12px calc(14px + var(--safe-bottom));
+}
+
+.coach-sheet {
+  width: 100%;
+  max-width: 460px;
+  max-height: 92dvh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  border-radius: 20px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.coach-video {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #05070b;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+
+.coach-result {
+  background: var(--surface-2);
+  border-radius: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+}
+
+.coach-result.good { border-color: rgba(16, 185, 129, 0.5); }
+.coach-result.tweak { border-color: rgba(245, 158, 11, 0.5); }
+.coach-result.fix { border-color: rgba(251, 113, 133, 0.5); }

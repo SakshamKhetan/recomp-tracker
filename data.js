@@ -1,5 +1,5 @@
 window.RECOMP_DATA = {
-  appVersion: '5.0',
+  appVersion: '6.0',
   staplesVersion: 3,
 
   defaultSettings: {
@@ -28,42 +28,44 @@ window.RECOMP_DATA = {
 
   beginnerFaq: [
     {
+      q: 'Why Incline Walk / StairMaster vs. Running for fat loss?',
+      a: 'Research shows incline walking (10–12% incline, 3.0 mph) and StairMaster burn ~25–40% more calories/min than easy cycling with far less joint stress and lower leg-recovery interference than running. If your plantar fasciitis feels tender (3+/5), RecompOS automatically switches you to Rowing or Bike for zero foot impact.'
+    },
+    {
+      q: 'Why were exercises like Seated Leg Curl, Cable Lateral Raise, and Overhead Tricep Extension chosen?',
+      a: 'Recent hypertrophy studies (2021–2024) show training muscles at long/stretched lengths produces 30–40% more growth: Seated Leg Curl beats Lying Leg Curl, Overhead Cable Tricep Extension beats Pushdowns for the long head, Incline DB Curls stretch the biceps, and Wrist-Height Cable Lateral Raises keep tension at the bottom.'
+    },
+    {
       q: 'How do I pick my weight on Day 1?',
-      a: 'Start with the "Start:" hint on each exercise. If you could easily do 5+ more reps at the end of Set 1, bump up slightly for Set 2. If your form shakes or slows way down before rep 8, drop down one step.'
+      a: 'Start with the "Start:" hint on each exercise. If you could easily do 5+ more reps at the end of Set 1, bump up slightly for Set 2. If your form shakes before rep 8, drop down one step.'
     },
     {
       q: 'What if I am super sore tomorrow (DOMS)?',
-      a: 'Dull, tight muscle soreness 24–48 hours after Week 1 is normal (DOMS) and shrinks dramatically by Week 2–3. Light movement and protein help it fade. Sharp joint/heel pain is NOT normal—stop or swap immediately.'
-    },
-    {
-      q: 'How should I breathe while lifting?',
-      a: 'Inhale gently as you lower the weight (eccentric), exhale steadily as you push or pull the weight up (effort). Never hold your breath until dizzy.'
-    },
-    {
-      q: 'Dumbbell weight: per hand or total?',
-      a: 'Always enter the number printed on ONE dumbbell when the column says "lb/ea" (we calculate total volume automatically!). For machines/barbells ("lbs"), enter total weight.'
+      a: 'Dull muscle soreness 24–48 hours after Week 1 is normal (DOMS) and fades dramatically by Week 2–3. Sharp joint or heel pain is NOT normal—stop or swap immediately.'
     }
   ],
 
+  // Research-optimized Upper/Lower + Stamina split (stretch-mediated hypertrophy + foot-smart fat burn)
   // weightMode: 'per_hand' | 'total' | 'bodyweight' | 'assisted' | 'cardio'
   workouts: [
     {
       id: 'upper-a',
       shortName: 'Upper A',
       title: 'Day 1 — Upper Body A',
-      subtitle: 'Push & Pull Foundations + Zone 2 Bike',
+      subtitle: 'Push/Pull Foundations + High-Burn Zone 2 Cardio',
       duration: '~65 min',
       warmup: [
-        '5 min easy stationary bike (light sweat, zero fatigue)',
+        '5 min easy incline walk (3% grade) or stationary bike',
         '10 forward + 10 backward arm circles',
         '15 band pull-aparts or light cable face pulls',
         '10 wall slides / thoracic rotations per side',
         '1–2 light warm-up sets on Exercise 1'
       ],
       cardioFinisher: {
-        name: 'Zone 2 Stationary Bike',
-        durationMin: 12,
-        cue: 'Conversational pace (~125–145 bpm HR). Zero foot impact.'
+        name: 'Incline Walk (10% @ 3.0 mph) or StairMaster (Lvl 5–6)',
+        footSafeAlt: 'Rowing Machine or Stationary Bike (Zero Heel Impact)',
+        durationMin: 15,
+        cue: 'Highest fat-burn-to-fatigue ratio (~10–12 kcal/min, no leaning on rails!). Swap to Rower/Bike anytime your heel feels >2/10.'
       },
       exercises: [
         {
@@ -74,29 +76,32 @@ window.RECOMP_DATA = {
           restSec: 120,
           weightMode: 'per_hand',
           startWeight: '15–20 lb each hand',
+          science: 'Deep bottom pec stretch + independent shoulder path beats flat barbell for hypertrophy.',
           demoQuery: 'dumbbell bench press proper form beginner',
-          cue: 'Keep elbows ~45° from torso (not flared wide). Lower smoothly for 2 seconds.',
+          cue: 'Elbows ~45° from torso; lower until dumbbells reach deep chest stretch (2-sec lower).',
           swap: {
             id: 'chest-press-machine',
-            name: 'Chest Press Machine',
+            name: 'Converging Chest Press Machine',
             repRange: '8–10',
             restSec: 120,
             weightMode: 'total',
             startWeight: '40–60 lb stack',
+            science: 'High stability lets you push close to failure safely without stabilizer fatigue.',
             demoQuery: 'seated chest press machine proper form',
-            cue: 'Adjust seat so handles align with mid-chest. Push smoothly without shrugging shoulders.'
+            cue: 'Adjust seat so handles align with mid-chest. Full stretch at the back without shrugging.'
           }
         },
         {
           id: 'cable-row',
-          name: 'Seated Cable Row (Neutral Grip)',
+          name: 'Seated Cable Row (Wide/Neutral)',
           sets: 3,
           repRange: '10–12',
           restSec: 90,
           weightMode: 'total',
           startWeight: '45–60 lb stack',
+          science: 'Allows full scapular protraction stretch at the front + strong mid-back thickness.',
           demoQuery: 'seated cable row proper form beginner',
-          cue: 'Chest tall, pull handle to lower ribs, squeeze shoulder blades together.',
+          cue: 'Let shoulders glide slightly forward for a full stretch, then pull cleanly to lower ribs.',
           swap: {
             id: 'machine-row-a',
             name: 'Chest-Supported Row Machine',
@@ -104,8 +109,9 @@ window.RECOMP_DATA = {
             restSec: 90,
             weightMode: 'total',
             startWeight: '40–55 lb stack',
+            science: 'Eliminates lower-back fatigue so upper back gets 100% of the stimulus.',
             demoQuery: 'chest supported row machine form',
-            cue: 'Keep chest planted on pad and pull elbows back toward hips.'
+            cue: 'Keep chest planted on pad and drive elbows back toward hips.'
           }
         },
         {
@@ -116,8 +122,9 @@ window.RECOMP_DATA = {
           restSec: 90,
           weightMode: 'per_hand',
           startWeight: '12.5–15 lb each hand',
+          science: 'High anterior-delt tension with back support for stability and zero lower-back sway.',
           demoQuery: 'seated dumbbell shoulder press proper form',
-          cue: 'Set bench one notch below upright. Keep ribs tucked so lower back stays flat.',
+          cue: 'Bench one notch below upright, elbows slightly forward (scapular plane), full controlled lower.',
           swap: {
             id: 'shoulder-press-machine',
             name: 'Shoulder Press Machine',
@@ -125,20 +132,22 @@ window.RECOMP_DATA = {
             restSec: 90,
             weightMode: 'total',
             startWeight: '30–45 lb stack',
+            science: 'Fixed path maximizes front-delt tension safely for beginners.',
             demoQuery: 'machine shoulder press proper form',
-            cue: 'Align handles near ear height; press smoothly without locking elbows harshly.'
+            cue: 'Align handles near ear height; press smoothly without shrugging.'
           }
         },
         {
           id: 'lat-pulldown',
-          name: 'Lat Pulldown',
+          name: 'Lat Pulldown (Neutral / Medium Grip)',
           sets: 3,
           repRange: '10–12',
           restSec: 90,
           weightMode: 'total',
           startWeight: '50–65 lb stack',
+          science: 'Shoulder-width / neutral grip aligns fibers directly with the lats for maximal stretch.',
           demoQuery: 'lat pulldown proper form beginner',
-          cue: 'Grip slightly wider than shoulders. Drive elbows down toward your pockets.',
+          cue: 'Full overhead stretch at the top; drive elbows straight down toward your pockets.',
           swap: {
             id: 'assisted-pullup-a',
             name: 'Assisted Pull-Up Machine',
@@ -146,50 +155,55 @@ window.RECOMP_DATA = {
             restSec: 90,
             weightMode: 'assisted',
             startWeight: '60–80 lb counterweight',
+            science: 'Top-tier vertical pull that scales cleanly toward unassisted pull-ups.',
             demoQuery: 'assisted pull up machine proper form',
             cue: 'More counterweight = easier. Progress by lowering assist weight over time.'
           }
         },
         {
-          id: 'db-curl',
-          name: 'Dumbbell Bicep Curls',
+          id: 'incline-db-curl',
+          name: 'Incline Dumbbell Curls (45° Bench)',
           sets: 3,
           repRange: '10–12',
           restSec: 60,
           weightMode: 'per_hand',
-          startWeight: '10–15 lb each hand',
-          demoQuery: 'dumbbell bicep curl proper form',
-          cue: 'Pin elbows to sides; control the lowering phase without swinging.',
+          startWeight: '10–12.5 lb each hand',
+          science: 'Stretch-mediated hypertrophy: arms behind torso stretch the biceps long head under load.',
+          demoQuery: 'incline dumbbell bicep curl proper form',
+          cue: 'Lie back on a 45° incline bench, let arms hang straight down behind ribs, curl without swinging elbows forward.',
           swap: {
-            id: 'cable-curl',
-            name: 'Cable EZ-Bar Curls',
+            id: 'db-curl',
+            name: 'Standing Dumbbell / Bayesian Cable Curl',
             repRange: '10–12',
             restSec: 60,
-            weightMode: 'total',
-            startWeight: '25–35 lb stack',
-            demoQuery: 'cable bicep curl proper form',
-            cue: 'Keep constant tension and elbows tucked beside ribs.'
+            weightMode: 'per_hand',
+            startWeight: '10–15 lb each hand',
+            science: 'Bayesian cable curl (facing away from low pulley) gives an even deeper bottom stretch.',
+            demoQuery: 'bayesian cable curl proper form',
+            cue: 'Pin elbows slightly behind torso; smooth 2-sec lowering phase.'
           }
         },
         {
-          id: 'tricep-pushdown',
-          name: 'Cable Tricep Pushdowns',
+          id: 'overhead-tricep',
+          name: 'Overhead Cable Tricep Extension',
           sets: 3,
           repRange: '10–12',
           restSec: 60,
           weightMode: 'total',
-          startWeight: '25–35 lb stack',
-          demoQuery: 'cable tricep rope pushdown proper form',
-          cue: 'Keep elbows locked by ribs and extend smoothly to full lockout.',
+          startWeight: '20–30 lb stack',
+          science: 'Maeo et al. (2023): ~40% more long-head tricep growth than pushdowns via deep overhead stretch.',
+          demoQuery: 'overhead cable rope tricep extension proper form',
+          cue: 'Face away from cable, elbows pointed forward/up, let rope stretch deep behind head before extending.',
           swap: {
-            id: 'tricep-dip-machine',
-            name: 'Tricep Dip / Pressdown Machine',
+            id: 'tricep-pushdown',
+            name: 'Cable Tricep Rope Pushdowns',
             repRange: '10–12',
             restSec: 60,
             weightMode: 'total',
-            startWeight: '40–60 lb stack',
-            demoQuery: 'seated tricep dip machine proper form',
-            cue: 'Keep shoulders down away from ears and push smoothly.'
+            startWeight: '25–35 lb stack',
+            science: 'Great lateral/medial head tricep builder with zero shoulder mobility demand.',
+            demoQuery: 'cable tricep rope pushdown proper form',
+            cue: 'Lock elbows to ribs and extend smoothly to full lockout.'
           }
         }
       ]
@@ -198,7 +212,7 @@ window.RECOMP_DATA = {
       id: 'lower-a',
       shortName: 'Lower A',
       title: 'Day 2 — Lower Body A',
-      subtitle: 'Quad & Core Focus (Foot-Safe)',
+      subtitle: 'Quad, Hamstring Stretch & Weighted Core (Foot-Safe)',
       duration: '~60 min',
       warmup: [
         '5 min easy stationary bike or rower',
@@ -210,40 +224,43 @@ window.RECOMP_DATA = {
       cardioFinisher: null,
       exercises: [
         {
-          id: 'goblet-squat',
-          name: 'Goblet Squat',
+          id: 'hack-squat-main',
+          name: 'Hack Squat Machine (or Goblet Squat)',
           sets: 3,
           repRange: '8–10',
           restSec: 120,
           weightMode: 'total',
           footSafe: true,
-          standingFootLoad: true,
-          startWeight: '20–30 lb single DB',
-          demoQuery: 'goblet squat proper form beginner',
-          cue: 'Hold one dumbbell tight to chest, keep entire foot flat, sit between knees.',
+          startWeight: '70–90 lb total (or 25 lb Goblet)',
+          science: 'Maximum knee-flexion quad stretch with back support + lower foot stress than free-barbell squats.',
+          demoQuery: 'hack squat machine proper form beginner',
+          cue: 'Place feet mid-to-low on sled, heels flat, lower as deep as knees & hips stay comfortable.',
           swap: {
-            id: 'hack-squat-a',
-            name: 'Hack Squat / Leg Press (Foot-Gentle)',
+            id: 'goblet-squat',
+            name: 'Goblet Squat (Dumbbell)',
             repRange: '8–10',
             restSec: 120,
             weightMode: 'total',
             footSafe: true,
-            startWeight: '70–90 lb total',
-            demoQuery: 'hack squat machine proper form beginner',
-            cue: 'Great swap when heel feels tender—keep whole foot flat against sled.'
+            standingFootLoad: true,
+            startWeight: '20–30 lb single DB',
+            science: 'Teaches upright squat mechanics and core bracing naturally for beginners.',
+            demoQuery: 'goblet squat proper form beginner',
+            cue: 'Hold dumbbell tight to chest, keep whole foot flat, sit between knees.'
           }
         },
         {
           id: 'db-rdl',
           name: 'Dumbbell Romanian Deadlift (RDL)',
           sets: 3,
-          repRange: '10–12',
+          repRange: '8–10',
           restSec: 120,
           weightMode: 'per_hand',
           footSafe: true,
           startWeight: '15–25 lb each hand',
+          science: 'Gold-standard posterior-chain hinge: trains glutes and hamstrings maximally in the stretched position.',
           demoQuery: 'dumbbell romanian deadlift proper form beginner',
-          cue: 'Soft knees, push hips straight back until hamstring stretch, keep back flat.',
+          cue: 'Soft knees, push hips straight back like closing a car door, stop as soon as hips stop moving back.',
           swap: {
             id: 'back-extension-a',
             name: '45° Back / Hip Extension',
@@ -252,68 +269,74 @@ window.RECOMP_DATA = {
             weightMode: 'bodyweight',
             footSafe: true,
             startWeight: 'Bodyweight',
+            science: 'Zero grip fatigue and very gentle on the feet while hitting glutes & hamstrings.',
             demoQuery: '45 degree back extension glutes hamstrings form',
             cue: 'Hinge at the hips (not lower back), squeeze glutes to rise to neutral.'
           }
         },
         {
-          id: 'leg-press',
-          name: 'Leg Press Machine',
+          id: 'leg-extension',
+          name: 'Leg Extension Machine',
           sets: 3,
           repRange: '10–12',
-          restSec: 90,
+          restSec: 75,
           weightMode: 'total',
           footSafe: true,
-          startWeight: '90–110 lb total',
-          demoQuery: 'leg press machine proper form beginner',
-          cue: 'Feet shoulder-width mid-sled. Stop before lower back peels off the pad.',
+          startWeight: '50–70 lb stack',
+          science: 'Pedrosa et al. (2023): uniquely grows the rectus femoris quad muscle, which squats barely stimulate.',
+          demoQuery: 'leg extension machine proper form',
+          cue: 'Seat slightly reclined for extra stretch, align knee with pivot, 1-sec pause at top, 2-sec lower.',
           swap: {
-            id: 'leg-ext-swap-a',
-            name: 'Leg Extension Machine',
-            repRange: '12–15',
-            restSec: 75,
+            id: 'leg-press',
+            name: 'Leg Press Machine',
+            repRange: '10–12',
+            restSec: 90,
             weightMode: 'total',
             footSafe: true,
-            startWeight: '50–70 lb stack',
-            demoQuery: 'leg extension machine proper form',
-            cue: 'Align knee with machine pivot; smooth pause at top.'
+            startWeight: '90–110 lb total',
+            science: 'High-stability compound quad & glute builder with zero spinal loading.',
+            demoQuery: 'leg press machine proper form beginner',
+            cue: 'Feet shoulder-width mid-sled. Don’t let lower back peel off the pad.'
           }
         },
         {
-          id: 'leg-curl-a',
-          name: 'Seated or Lying Leg Curl',
+          id: 'seated-leg-curl',
+          name: 'Seated Leg Curl Machine',
           sets: 3,
           repRange: '10–12',
           restSec: 75,
           weightMode: 'total',
           footSafe: true,
           startWeight: '50–65 lb stack',
+          science: 'Maeo et al. (2021): ~40% greater hamstring hypertrophy than lying leg curls due to hip-flexed stretch.',
           demoQuery: 'seated leg curl machine proper form',
-          cue: 'Controlled 2–3 second lowering phase; zero heel strain.',
+          cue: 'Lock lap pad tight over thighs, lean slightly forward to deepen hamstring stretch, smooth 2-sec return.',
           swap: {
-            id: 'swiss-ball-curl',
+            id: 'lying-leg-curl',
             name: 'Lying Leg Curl Machine',
             repRange: '10–12',
             restSec: 75,
             weightMode: 'total',
             footSafe: true,
             startWeight: '45–60 lb stack',
+            science: 'Great fallback if seated curl is occupied.',
             demoQuery: 'lying leg curl machine proper form',
             cue: 'Keep hips pressed flat against the pad on every rep.'
           }
         },
         {
-          id: 'seated-calf',
-          name: 'Seated Calf Raise (Optional / Light)',
+          id: 'leg-press-calf',
+          name: 'Straight-Knee Calf Raise (Leg Press / Standing)',
           sets: 2,
           repRange: '12–15',
           restSec: 60,
           weightMode: 'total',
           footSafe: true,
           autoSkipWhenFootSore: true,
-          startWeight: '25–35 lb light',
-          demoQuery: 'seated calf raise proper form',
-          cue: 'Slow 3-second lower. Auto-skipped whenever your Foot Check-In is 3+/5.',
+          startWeight: '40–60 lb light',
+          science: 'Kinoshita et al. (2023): straight-knee calf raises drive ~2× more gastrocnemius growth than seated raises.',
+          demoQuery: 'leg press calf raise proper form',
+          cue: 'Pause 1 sec in gentle stretch at bottom. Auto-skipped whenever Foot Check-In is 3+/5.',
           swap: {
             id: 'tibialis-stretch',
             name: 'Gentle Seated Ankle Mobility (Zero Load)',
@@ -322,31 +345,33 @@ window.RECOMP_DATA = {
             weightMode: 'bodyweight',
             footSafe: true,
             startWeight: 'Bodyweight',
+            science: 'Maintains ankle dorsiflexion safely when plantar fascia is irritated.',
             demoQuery: 'plantar fasciitis gentle calf stretch mobility',
             cue: 'Slow ankle circles and gentle towel stretch—zero sharp pain.'
           }
         },
         {
-          id: 'dead-bug',
-          name: 'Dead Bugs (or 45s Forearm Plank)',
+          id: 'cable-crunch',
+          name: 'Kneeling Cable Crunch (or Dead Bugs)',
           sets: 3,
-          repRange: '8–10',
+          repRange: '12–15',
           restSec: 60,
-          weightMode: 'bodyweight',
-          hasHoldTimerSec: 45,
-          startWeight: 'Bodyweight (reps/side)',
-          demoQuery: 'dead bug core exercise proper form',
-          cue: 'Press lower back gently into mat; exhale as opposite arm and leg extend.',
+          weightMode: 'total',
+          startWeight: '30–45 lb stack',
+          science: 'Allows measurable progressive overload for ab hypertrophy (unlike static planks which plateau).',
+          demoQuery: 'kneeling cable rope crunch proper form',
+          cue: 'Hold rope by ears, keep hips still, round ribcage down toward pelvis (don’t just bow at hips).',
           swap: {
-            id: 'forearm-plank',
-            name: 'Forearm Plank (Timed)',
-            repRange: '45',
+            id: 'dead-bug',
+            name: 'Dead Bugs / 45s Forearm Plank',
+            repRange: '10',
             restSec: 60,
             weightMode: 'bodyweight',
             hasHoldTimerSec: 45,
-            startWeight: 'Bodyweight (seconds)',
-            demoQuery: 'forearm plank proper form beginner',
-            cue: 'Squeeze glutes and brace abs; keep straight line from shoulders to heels.'
+            startWeight: 'Bodyweight',
+            science: 'Builds deep core anti-extension stability—great for desk-worker lower backs.',
+            demoQuery: 'dead bug core exercise proper form',
+            cue: 'Press lower back gently into mat; exhale as opposite arm and leg extend.'
           }
         }
       ]
@@ -355,19 +380,20 @@ window.RECOMP_DATA = {
       id: 'upper-b',
       shortName: 'Upper B',
       title: 'Day 3 — Upper Body B',
-      subtitle: 'Back, Shoulders & Desk-Posture + Zone 2 Row/Bike',
+      subtitle: 'Upper Chest, V-Taper Delts, Posture & Fat-Burn Cardio',
       duration: '~65 min',
       warmup: [
-        '5 min easy rowing machine or stationary bike',
+        '5 min easy rowing machine or incline walk',
         '10 thoracic spine rotations per side',
         '15 band pull-aparts or light face pulls',
         '10 shoulder dislocates / wall slides',
         '1–2 light warm-up sets on Incline DB Press'
       ],
       cardioFinisher: {
-        name: 'Zone 2 Rower or Bike',
-        durationMin: 12,
-        cue: 'Smooth, steady rhythm (~125–145 bpm). Great posture + stamina builder.'
+        name: 'StairMaster (Lvl 5–7) or Rowing Machine (Zone 2)',
+        footSafeAlt: 'Rowing Machine or Stationary Bike (Zero Heel Impact)',
+        durationMin: 15,
+        cue: 'StairMaster burns ~10–12 kcal/min; Rowing matches it with zero foot impact + upper-back posture benefits.'
       },
       exercises: [
         {
@@ -378,17 +404,19 @@ window.RECOMP_DATA = {
           restSec: 120,
           weightMode: 'per_hand',
           startWeight: '15–20 lb each hand',
+          science: 'Chaves et al. (2020): 30° incline maximizes upper (clavicular) chest growth for an athletic frame.',
           demoQuery: 'incline dumbbell bench press proper form',
-          cue: 'Builds upper chest for a broader frame. Lower with control to upper chest.',
+          cue: '30° bench angle (not too steep!). Deep stretch at bottom, smooth press up.',
           swap: {
-            id: 'incline-chest-machine',
-            name: 'Incline Chest Press Machine',
-            repRange: '8–10',
-            restSec: 120,
+            id: 'pec-deck-fly',
+            name: 'Pec Deck / Machine Chest Fly',
+            repRange: '10–12',
+            restSec: 90,
             weightMode: 'total',
-            startWeight: '40–55 lb stack',
-            demoQuery: 'incline chest press machine proper form',
-            cue: 'Plant feet flat, retract shoulder blades, push smoothly.'
+            startWeight: '45–60 lb stack',
+            science: 'Pure horizontal adduction isolates pecs in the stretched position with high stability.',
+            demoQuery: 'pec deck chest fly machine proper form',
+            cue: 'Keep slight bend in elbows, pause 1 sec in deep stretch.'
           }
         },
         {
@@ -399,8 +427,9 @@ window.RECOMP_DATA = {
           restSec: 90,
           weightMode: 'total',
           startWeight: '40–55 lb stack',
+          science: 'Top EMG/hypertrophy upper-back movement: chest support eliminates momentum and lower-back fatigue.',
           demoQuery: 'chest supported row machine proper form',
-          cue: 'Zero lower-back strain. Pause 1 second at peak squeeze.',
+          cue: 'Pause 1 second at peak squeeze; let shoulder blades stretch fully forward on return.',
           swap: {
             id: 'one-arm-db-row',
             name: 'One-Arm Dumbbell Row',
@@ -408,6 +437,7 @@ window.RECOMP_DATA = {
             restSec: 90,
             weightMode: 'per_hand',
             startWeight: '20–25 lb each hand',
+            science: 'Unilateral pulling fixes left-right strength imbalances.',
             demoQuery: 'one arm dumbbell row proper form',
             cue: 'Brace hand on bench, pull dumbbell toward your hip pocket.'
           }
@@ -420,6 +450,7 @@ window.RECOMP_DATA = {
           restSec: 90,
           weightMode: 'assisted',
           startWeight: '60–80 lb counterweight',
+          science: 'Full-ROM vertical pull builds V-taper lats and scales smoothly toward bodyweight pull-ups.',
           demoQuery: 'assisted pull up machine proper form',
           cue: 'Full stretch at bottom, drive chest toward bar. Lower assist weight = stronger!',
           swap: {
@@ -429,29 +460,32 @@ window.RECOMP_DATA = {
             restSec: 90,
             weightMode: 'total',
             startWeight: '50–65 lb stack',
+            science: 'Matches pull-up biomechanics cleanly when assisted machine is taken.',
             demoQuery: 'close neutral grip lat pulldown form',
             cue: 'Palms facing each other; pull handle cleanly to upper chest.'
           }
         },
         {
-          id: 'lateral-raise',
-          name: 'Dumbbell Lateral Raises',
+          id: 'cable-lateral-raise',
+          name: 'Cable Lateral Raise (Wrist Height)',
           sets: 3,
           repRange: '12–15',
           restSec: 60,
-          weightMode: 'per_hand',
-          startWeight: '7.5–10 lb each (light!)',
-          demoQuery: 'dumbbell lateral raise proper form beginner',
-          cue: 'Use light weight! Raise slightly forward of your hips up to shoulder height.',
+          weightMode: 'total',
+          startWeight: '5–10 lb stack',
+          science: 'Setting pulley at wrist/hip height loads side delts in the stretched bottom position—superior to dumbbells.',
+          demoQuery: 'single arm cable lateral raise wrist height form',
+          cue: 'Stand sideways to pulley at wrist height, sweep arm out slightly in front of body to shoulder level.',
           swap: {
-            id: 'cable-lateral-raise',
-            name: 'Cable Lateral Raise',
+            id: 'lateral-raise',
+            name: 'Dumbbell Lateral Raises',
             repRange: '12–15',
             restSec: 60,
-            weightMode: 'total',
-            startWeight: '5–10 lb stack',
-            demoQuery: 'single arm cable lateral raise form',
-            cue: 'Set pulley to wrist height; smooth arc out to shoulder level.'
+            weightMode: 'per_hand',
+            startWeight: '7.5–10 lb each (light!)',
+            science: 'Classic side-delt builder—great swap when cables are busy.',
+            demoQuery: 'dumbbell lateral raise proper form beginner',
+            cue: 'Lead gently with elbows slightly forward of hips; avoid shrugging traps.'
           }
         },
         {
@@ -462,8 +496,9 @@ window.RECOMP_DATA = {
           restSec: 60,
           weightMode: 'total',
           startWeight: '20–30 lb stack',
+          science: 'Trains rear delts + external rotators—proven to counteract software-engineer rounded desk posture.',
           demoQuery: 'cable face pull proper form posture',
-          cue: 'Pull rope toward forehead with thumbs pointing back. Essential for desk posture.',
+          cue: 'Pull rope toward forehead with thumbs pointing back; hold 1 sec at external rotation.',
           swap: {
             id: 'rear-delt-pec-deck',
             name: 'Rear Delt Pec Deck Machine',
@@ -471,29 +506,32 @@ window.RECOMP_DATA = {
             restSec: 60,
             weightMode: 'total',
             startWeight: '30–45 lb stack',
+            science: 'High-stability rear-delt isolation.',
             demoQuery: 'rear delt fly machine proper form',
             cue: 'Sweep arms wide without shrugging traps; squeeze rear shoulders.'
           }
         },
         {
           id: 'arms-superset',
-          name: 'Hammer Curls + Overhead Tricep Ext.',
+          name: 'Hammer Curls + Rope Pushdowns',
           sets: 2,
           repRange: '12',
           restSec: 60,
           weightMode: 'per_hand',
           startWeight: '10–15 lb DBs / 25 lb cable',
-          demoQuery: 'dumbbell hammer curl and cable overhead tricep extension',
+          science: 'Hammer curls target brachialis + forearms for arm thickness; rope pushdowns finish lateral tricep head.',
+          demoQuery: 'dumbbell hammer curl and cable tricep pushdown',
           cue: 'Alternate back-to-back to save time while finishing arms cleanly.',
           swap: {
             id: 'preacher-curl-pushdown',
-            name: 'Machine Curl + Cable Pushdown',
+            name: 'Preacher Curl Machine + Pushdown',
             repRange: '12',
             restSec: 60,
             weightMode: 'total',
             startWeight: '30 lb stack',
-            demoQuery: 'machine bicep curl proper form',
-            cue: 'Great when dumbbell rack is crowded.'
+            science: 'Preacher curls load the stretched bottom range of the biceps safely.',
+            demoQuery: 'machine preacher curl proper form',
+            cue: 'Control the bottom stretch—never bounce.'
           }
         }
       ]
@@ -502,10 +540,10 @@ window.RECOMP_DATA = {
       id: 'lower-b',
       shortName: 'Lower B',
       title: 'Day 4 — Lower Body B',
-      subtitle: 'Glute, Hamstring & Core Focus (Foot-Safe)',
+      subtitle: 'Glute, Hamstring & Core Hypertrophy (Foot-Safe)',
       duration: '~60 min',
       warmup: [
-        '5 min easy stationary bike',
+        '5 min easy stationary bike or rower',
         '10 glute bridges + 10 bird-dogs',
         '10 bodyweight hip hinges',
         '30 sec gentle hip-flexor stretch per side',
@@ -522,6 +560,7 @@ window.RECOMP_DATA = {
           weightMode: 'per_hand',
           footSafe: true,
           startWeight: '20–25 lb each hand',
+          science: 'Primary hip-hinge mass builder for glutes, hamstrings, and erector spinae.',
           demoQuery: 'romanian deadlift proper form beginner',
           cue: 'Keep weight close to thighs/shins; hinge hips back and squeeze glutes to stand.',
           swap: {
@@ -532,79 +571,34 @@ window.RECOMP_DATA = {
             weightMode: 'total',
             footSafe: true,
             startWeight: '35–50 lb stack',
+            science: 'Zero spinal compression hip hinge.',
             demoQuery: 'cable pull through proper form',
             cue: 'Face away from low pulley, hinge hips back, drive hips through.'
           }
         },
         {
-          id: 'hack-squat',
-          name: 'Hack Squat or Leg Press',
+          id: 'leg-press-b',
+          name: 'Leg Press (Deep Controlled ROM)',
           sets: 3,
           repRange: '10–12',
           restSec: 120,
           weightMode: 'total',
           footSafe: true,
-          startWeight: '70–100 lb total',
-          demoQuery: 'hack squat machine proper form beginner',
-          cue: 'Replaces lunges/split squats so your back toes never jam or aggravate your foot.',
+          startWeight: '90–120 lb total',
+          science: 'High-load quad & glute growth with full stability and zero plantar-fascia toe jamming.',
+          demoQuery: 'leg press machine proper form beginner',
+          cue: 'Lower sled deep while keeping lower back glued to pad; press through mid-foot.',
           swap: {
-            id: 'goblet-squat-b',
-            name: 'Goblet Squat',
+            id: 'hack-squat-b',
+            name: 'Hack Squat Machine',
             repRange: '10–12',
             restSec: 120,
             weightMode: 'total',
             footSafe: true,
-            standingFootLoad: true,
-            startWeight: '20–30 lb single DB',
-            demoQuery: 'goblet squat proper form',
-            cue: 'Chest tall, heels grounded, smooth depth.'
-          }
-        },
-        {
-          id: 'leg-extension',
-          name: 'Leg Extension Machine',
-          sets: 3,
-          repRange: '12–15',
-          restSec: 75,
-          weightMode: 'total',
-          footSafe: true,
-          startWeight: '50–70 lb stack',
-          demoQuery: 'leg extension machine proper form',
-          cue: 'Pause half a second at the top; lower smoothly without slamming the stack.',
-          swap: {
-            id: 'wall-sit',
-            name: 'Supported Wall Sit (Timed)',
-            repRange: '40',
-            restSec: 75,
-            weightMode: 'bodyweight',
-            footSafe: true,
-            hasHoldTimerSec: 40,
-            startWeight: 'Bodyweight (seconds)',
-            demoQuery: 'wall sit proper form',
-            cue: 'Back flat on wall, thighs parallel, breathe steadily.'
-          }
-        },
-        {
-          id: 'leg-curl-b',
-          name: 'Lying or Seated Leg Curl',
-          sets: 3,
-          repRange: '10–12',
-          restSec: 75,
-          weightMode: 'total',
-          footSafe: true,
-          startWeight: '50–65 lb stack',
-          demoQuery: 'lying leg curl machine proper form',
-          cue: 'Keep hips pressed down against the pad throughout every rep.',
-          swap: {
-            id: 'seated-curl-b',
-            name: 'Seated Leg Curl Machine',
-            repRange: '10–12',
-            restSec: 75,
-            weightMode: 'total',
-            footSafe: true,
-            startWeight: '50–65 lb stack',
-            demoQuery: 'seated leg curl proper form',
-            cue: 'Lock lap pad snugly over thighs; slow 2-sec return.'
+            startWeight: '70–100 lb total',
+            science: 'Deep knee-flexion quad focus.',
+            demoQuery: 'hack squat machine proper form',
+            cue: 'Keep heels planted flat and descend smoothly.'
           }
         },
         {
@@ -616,8 +610,9 @@ window.RECOMP_DATA = {
           weightMode: 'total',
           footSafe: true,
           startWeight: '45–70 lb (or 25 lb DB)',
+          science: 'Plotkin et al. (2023): highest gluteus maximus activation at full hip lockout; undoes desk-sitting tight hips.',
           demoQuery: 'hip thrust machine proper form beginner',
-          cue: 'Chin tucked, ribs down, full glute lockout at the top without arching lower back.',
+          cue: 'Chin tucked, ribs down, full glute squeeze for 1 sec at top without arching lower back.',
           swap: {
             id: 'db-glute-bridge',
             name: 'Floor Dumbbell Glute Bridge',
@@ -626,29 +621,83 @@ window.RECOMP_DATA = {
             weightMode: 'total',
             footSafe: true,
             startWeight: '20–30 lb DB',
+            science: 'Simple, setup-free glute builder.',
             demoQuery: 'dumbbell glute bridge proper form',
             cue: 'Rest DB on hips on a mat, drive through heels, squeeze glutes at top.'
           }
         },
         {
-          id: 'pallof-press',
-          name: 'Cable Pallof Press (or Knee Raises)',
+          id: 'seated-leg-curl-b',
+          name: 'Seated Leg Curl Machine',
           sets: 3,
           repRange: '10–12',
-          restSec: 60,
+          restSec: 75,
           weightMode: 'total',
-          startWeight: '15–25 lb stack',
-          demoQuery: 'cable pallof press proper form',
-          cue: 'Stand sideways to cable, press straight out, resist twisting.',
+          footSafe: true,
+          startWeight: '50–65 lb stack',
+          science: 'Pairs with RDL to hit all 4 hamstring heads across both hip-extension and knee-flexion.',
+          demoQuery: 'seated leg curl machine proper form',
+          cue: 'Control the 2–3 second straightening phase.',
           swap: {
-            id: 'captains-chair-knee',
-            name: "Captain's Chair Knee Raises",
+            id: 'leg-curl-b',
+            name: 'Lying Leg Curl Machine',
+            repRange: '10–12',
+            restSec: 75,
+            weightMode: 'total',
+            footSafe: true,
+            startWeight: '45–60 lb stack',
+            science: 'Great alternative if seated curl is taken.',
+            demoQuery: 'lying leg curl machine proper form',
+            cue: 'Keep hips pressed down against pad.'
+          }
+        },
+        {
+          id: 'leg-extension-b',
+          name: 'Leg Extension Machine',
+          sets: 3,
+          repRange: '12–15',
+          restSec: 75,
+          weightMode: 'total',
+          footSafe: true,
+          startWeight: '50–70 lb stack',
+          science: 'Completes twice-weekly rectus femoris stimulus with zero joint fatigue.',
+          demoQuery: 'leg extension machine proper form',
+          cue: 'Pause briefly at top; lower smoothly without slamming the stack.',
+          swap: {
+            id: 'wall-sit',
+            name: 'Supported Wall Sit (Timed)',
+            repRange: '40',
+            restSec: 75,
+            weightMode: 'bodyweight',
+            footSafe: true,
+            hasHoldTimerSec: 40,
+            startWeight: 'Bodyweight (seconds)',
+            science: 'Isometric quad endurance.',
+            demoQuery: 'wall sit proper form',
+            cue: 'Back flat on wall, thighs parallel, breathe steadily.'
+          }
+        },
+        {
+          id: 'captains-chair-knee',
+          name: "Captain's Chair Knee Raises (or Pallof Press)",
+          sets: 3,
+          repRange: '10–15',
+          restSec: 60,
+          weightMode: 'bodyweight',
+          startWeight: 'Bodyweight',
+          science: 'Posterior pelvic tilt under load strongly recruits lower rectus abdominis.',
+          demoQuery: 'captains chair knee raises proper form abs',
+          cue: 'Curl your pelvis slightly upward at the top rather than just swinging legs.',
+          swap: {
+            id: 'pallof-press',
+            name: 'Cable Pallof Press',
             repRange: '10–12',
             restSec: 60,
-            weightMode: 'bodyweight',
-            startWeight: 'Bodyweight',
-            demoQuery: 'captains chair knee raises proper form',
-            cue: 'Curl pelvis up gently rather than just swinging legs.'
+            weightMode: 'total',
+            startWeight: '15–25 lb stack',
+            science: 'Anti-rotation oblique & spine stability.',
+            demoQuery: 'cable pallof press proper form',
+            cue: 'Stand sideways to cable, press straight out, resist twisting.'
           }
         }
       ]
@@ -656,50 +705,55 @@ window.RECOMP_DATA = {
     {
       id: 'stamina-day',
       shortName: 'Day 5 Cardio',
-      title: 'Optional Day 5 — Stamina & Mobility',
-      subtitle: 'Low-Impact Endurance + Core + Foot/Desk Care',
+      title: 'Optional Day 5 — Fat Burn, Stamina & Mobility',
+      subtitle: 'High-Burn Low-Impact Conditioning + Core + Foot Care',
       duration: '~45–50 min',
       warmup: [
-        '5 min very easy spin on stationary bike to warm joints',
+        '5 min easy incline walk (3% grade) or easy spin on bike',
         '30 sec doorway chest stretch + 30 sec hip-flexor stretch per side'
       ],
       cardioFinisher: {
-        name: 'Zone 2 Bike / Rower / Elliptical',
+        name: 'Incline Walk (10–12% @ 3.0 mph) or StairMaster (Lvl 5–7)',
+        footSafeAlt: 'Rowing Machine or Stationary Bike (Zero Heel Impact)',
         durationMin: 35,
-        cue: 'Keep HR ~125–145 bpm. Weeks 5+: finish with 4×(1 min brisk / 2 min easy).'
+        cue: 'Zone 2 fat-oxidation pace (~125–145 bpm HR). Weeks 5+: finish with 4×(1 min brisk / 2 min easy) for VO2 max!'
       },
       exercises: [
         {
           id: 'zone2-main',
-          name: 'Zone 2 Endurance Block (Bike / Rower)',
+          name: 'Incline Walk / StairMaster Endurance Block',
           sets: 1,
           repRange: '35',
           restSec: 60,
           weightMode: 'cardio',
           footSafe: true,
-          startWeight: 'Level 4–6 (conversational)',
-          demoQuery: 'rowing machine proper form beginner',
-          cue: 'Use the interactive Cardio Timer below! Log resistance level and minutes.',
+          standingFootLoad: true,
+          startWeight: '10–12% incline @ 3.0 mph (or Stair Lvl 5)',
+          science: 'Maximizes fat-oxidation calorie burn (~350–420 kcal in 35 min) with far lower plantar-fascia impact than running.',
+          demoQuery: '12 3 30 incline treadmill walk proper form no holding rails',
+          cue: 'Don’t lean heavily on handrails! Swap immediately to Rowing/Bike if heel feels >2/10.',
           swap: {
-            id: 'elliptical-zone2',
-            name: 'Elliptical Zone 2 (Pain-Free Only)',
+            id: 'rower-bike-zone2',
+            name: 'Rowing Machine or Stationary Bike (Zero-Impact)',
             repRange: '35',
             restSec: 60,
             weightMode: 'cardio',
             footSafe: true,
-            startWeight: 'Level 5–7',
-            demoQuery: 'zone 2 cardio heart rate guide',
-            cue: 'Switch back to stationary bike if your heel feels any pressure.'
+            startWeight: 'Damper 4–5 / Level 5–7',
+            science: 'Zero ground impact for plantar fasciitis while training full-body VO2 max and posture.',
+            demoQuery: 'rowing machine proper form beginner',
+            cue: 'Drive with legs first, then lean slightly back, then pull to lower ribs.'
           }
         },
         {
           id: 'bird-dog',
-          name: 'Slow Bird-Dogs',
+          name: 'Slow Bird-Dogs (or Forearm Plank)',
           sets: 3,
           repRange: '8–10',
           restSec: 45,
           weightMode: 'bodyweight',
           startWeight: 'Bodyweight (reps/side)',
+          science: 'McGill Big 3 spine-sparing core endurance exercise for desk workers.',
           demoQuery: 'bird dog core exercise proper form',
           cue: 'Keep hips level; pause 2 seconds with arm and leg extended.',
           swap: {
@@ -710,19 +764,21 @@ window.RECOMP_DATA = {
             weightMode: 'bodyweight',
             hasHoldTimerSec: 45,
             startWeight: 'Bodyweight (seconds)',
+            science: 'Isometric anterior core bracing.',
             demoQuery: 'forearm plank proper form',
             cue: 'Brace abs tightly and breathe steadily.'
           }
         },
         {
           id: 'desk-mobility',
-          name: 'Desk-Posture & Foot Care Flow',
+          name: 'Desk-Posture & Plantar Fasciitis Care Flow',
           sets: 1,
           repRange: '10',
           restSec: 30,
           weightMode: 'bodyweight',
           footSafe: true,
           startWeight: '10 minutes',
+          science: 'Rathleff-style gentle calf flexibility + hip-flexor opening keeps shoulders and feet pain-free.',
           demoQuery: 'desk worker posture mobility routine 10 min',
           cue: 'Gentle wall calf stretch + light frozen water bottle roll under arch (no hard mashing).',
           swap: {
@@ -733,8 +789,9 @@ window.RECOMP_DATA = {
             weightMode: 'bodyweight',
             footSafe: true,
             startWeight: '10 minutes',
+            science: 'Restores thoracic extension lost from sitting at a desk.',
             demoQuery: 'open book thoracic rotation stretch',
-            cue: 'Slow deep breaths—releases tight software-engineer upper back & hips.'
+            cue: 'Slow deep breaths—releases tight upper back & hips.'
           }
         }
       ]
@@ -758,6 +815,47 @@ window.RECOMP_DATA = {
     { id: 'chai-coffee', name: 'Chai / Milk Coffee (1 cup, light sugar)', calories: 90, protein: 3, carbs: 12, fats: 3, tag: 'Veg' },
     { id: 'egg-bhurji', name: 'Masala Egg Bhurji (2 eggs + 3 whites)', calories: 225, protein: 28, carbs: 4, fats: 11, tag: 'Egg' },
     { id: 'tandoori-chicken', name: 'Tandoori / Tikka Chicken (150g)', calories: 250, protein: 45, carbs: 3, fats: 6, tag: 'Chicken' }
+  ],
+
+  // Built-in offline fallback nutrition lookup (Indian + everyday foods, per 1 standard serving)
+  offlineFoodDb: [
+    { keys: ['paneer bhurji'], unit: '1 cup (~180g)', calories: 330, protein: 22, carbs: 8, fats: 23 },
+    { keys: ['paneer tikka'], unit: '150g (~6 pcs)', calories: 320, protein: 24, carbs: 9, fats: 21 },
+    { keys: ['palak paneer', 'matar paneer', 'shahi paneer'], unit: '1 cup (~200g)', calories: 340, protein: 16, carbs: 14, fats: 24 },
+    { keys: ['paneer'], unit: '100g', calories: 265, protein: 18, carbs: 4, fats: 20 },
+    { keys: ['tofu bhurji', 'tofu'], unit: '1 cup (~150g)', calories: 195, protein: 18, carbs: 6, fats: 10 },
+    { keys: ['soya chunks', 'soya bhurji', 'soya'], unit: '1 cup cooked (~50g dry)', calories: 220, protein: 26, carbs: 18, fats: 4 },
+    { keys: ['roti', 'phulka', 'chapati'], unit: '1 medium roti', calories: 95, protein: 3, carbs: 18, fats: 1 },
+    { keys: ['paratha', 'aloo paratha'], unit: '1 stuffed paratha', calories: 260, protein: 6, carbs: 38, fats: 9 },
+    { keys: ['naan', 'butter naan'], unit: '1 naan', calories: 290, protein: 8, carbs: 48, fats: 7 },
+    { keys: ['dal makhani'], unit: '1 cup (~200g)', calories: 290, protein: 12, carbs: 32, fats: 12 },
+    { keys: ['dal', 'tadka dal', 'moong dal', 'toor dal'], unit: '1 cup / katori', calories: 180, protein: 10, carbs: 28, fats: 3 },
+    { keys: ['rajma'], unit: '1 cup', calories: 215, protein: 12, carbs: 34, fats: 3 },
+    { keys: ['chole', 'chana masala'], unit: '1 cup', calories: 240, protein: 11, carbs: 36, fats: 6 },
+    { keys: ['rice', 'chawal', 'jeera rice'], unit: '1 cup cooked', calories: 205, protein: 4, carbs: 45, fats: 1 },
+    { keys: ['khichdi'], unit: '1 cup', calories: 210, protein: 8, carbs: 35, fats: 4 },
+    { keys: ['poha'], unit: '1 bowl (~200g)', calories: 250, protein: 5, carbs: 44, fats: 6 },
+    { keys: ['upma'], unit: '1 bowl (~200g)', calories: 240, protein: 6, carbs: 38, fats: 7 },
+    { keys: ['idli'], unit: '1 medium idli', calories: 60, protein: 2, carbs: 12, fats: 0 },
+    { keys: ['dosa', 'masala dosa'], unit: '1 dosa', calories: 240, protein: 5, carbs: 38, fats: 7 },
+    { keys: ['moong dal chilla', 'chilla', 'besan chilla'], unit: '1 chilla', calories: 125, protein: 7, carbs: 18, fats: 3 },
+    { keys: ['sambar'], unit: '1 cup', calories: 130, protein: 5, carbs: 20, fats: 3 },
+    { keys: ['dahi', 'curd', 'raita'], unit: '1 cup (~200g)', calories: 130, protein: 8, carbs: 10, fats: 6 },
+    { keys: ['greek yogurt', 'hung curd', 'skyr'], unit: '1 cup (~200g)', calories: 130, protein: 19, carbs: 8, fats: 2 },
+    { keys: ['egg bhurji', 'omelette'], unit: '2 eggs', calories: 190, protein: 13, carbs: 2, fats: 14 },
+    { keys: ['egg white'], unit: '1 egg white', calories: 17, protein: 4, carbs: 0, fats: 0 },
+    { keys: ['egg', 'boiled egg'], unit: '1 whole egg', calories: 72, protein: 6, carbs: 0, fats: 5 },
+    { keys: ['tandoori chicken', 'chicken tikka', 'grilled chicken', 'chicken breast'], unit: '150g cooked', calories: 250, protein: 45, carbs: 3, fats: 6 },
+    { keys: ['chicken curry', 'butter chicken'], unit: '1 cup (~220g)', calories: 340, protein: 28, carbs: 10, fats: 21 },
+    { keys: ['biryani'], unit: '1 cup (~220g)', calories: 330, protein: 14, carbs: 42, fats: 12 },
+    { keys: ['sabzi', 'bhindi', 'aloo gobi', 'mixed veg'], unit: '1 cup', calories: 140, protein: 3, carbs: 16, fats: 7 },
+    { keys: ['whey', 'protein shake'], unit: '1 scoop', calories: 120, protein: 25, carbs: 3, fats: 1 },
+    { keys: ['oats', 'oatmeal'], unit: '1 cup cooked (50g dry)', calories: 190, protein: 7, carbs: 33, fats: 3 },
+    { keys: ['milk'], unit: '1 cup (240ml)', calories: 120, protein: 8, carbs: 12, fats: 5 },
+    { keys: ['banana'], unit: '1 medium banana', calories: 105, protein: 1, carbs: 27, fats: 0 },
+    { keys: ['peanut butter'], unit: '1 tbsp', calories: 95, protein: 4, carbs: 3, fats: 8 },
+    { keys: ['ghee', 'oil'], unit: '1 tbsp', calories: 120, protein: 0, carbs: 0, fats: 14 },
+    { keys: ['chai', 'tea', 'coffee'], unit: '1 cup', calories: 90, protein: 3, carbs: 12, fats: 3 }
   ],
 
   indianMealTemplates: [

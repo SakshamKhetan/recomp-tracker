@@ -74,6 +74,29 @@
   let confirmResetArmed = false;
   let confirmDiscardArmed = false;
 
+  // Ephemeral AI Food Scanner & Live Camera Form Coach state
+  const aiFoodState = {
+    inputText: '',
+    loading: false,
+    error: '',
+    photoPreviewUrl: '',
+    result: null,
+    sourceLabel: ''
+  };
+
+  const formCoach = {
+    open: false,
+    exercise: null,
+    facingMode: 'user',
+    stream: null,
+    analyzing: false,
+    autoLoop: false,
+    autoTimer: null,
+    voiceEnabled: true,
+    error: '',
+    feedback: null
+  };
+
   // ---------- Persistent State ----------
   function createDefaultState() {
     return {
@@ -88,6 +111,7 @@
       selectedProgressLift: '',
       lastBackupDate: null,
       exerciseNotes: {},
+      ai: { geminiApiKey: '' },
       calendar: {
         tripsUrl: '',
         scheduleUrl: '',
@@ -129,6 +153,7 @@
         portionMult: parsed.portionMult || 1,
         exerciseNotes: parsed.exerciseNotes || {},
         waterByDate: parsed.waterByDate || {},
+        ai: { ...base.ai, ...(parsed.ai || {}) },
         calendar: { ...base.calendar, ...(parsed.calendar || {}) },
         settings: { ...base.settings, ...(parsed.settings || {}) },
         staples: mergedStaples
@@ -641,6 +666,385 @@
     showToast('Calendar invite downloaded — tap to add in Apple Calendar!');
   }
 
+  // ---------- AI Smart Food & Photo/Label Scanner + Live Camera Form Coach ----------
+  function compressImageFile(file, maxDim = 1024, quality = 0.78) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        try {
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = maxDim / Math.max(width, height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          const base64 = dataUrl.split(',')[1] || '';
+          resolve({ base64, dataUrl, mimeType: 'image/jpeg' });
+        } catch (err) {
+          reject(err);
+        } finally {
+          URL.revokeObjectURL(objUrl);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        reject(new Error('Could not read photo'));
+      };
+      img.src = objUrl;
+    });
+  }
+
+  function estimateFoodOffline(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text) return null;
+    const segments = text.split(/(?:\+|,|&|\band\b|\bwith\b)/i).map((s) => s.trim()).filter(Boolean);
+    const db = DATA.offlineFoodDb || [];
+    let totalCal = 0;
+    let totalPro = 0;
+    let totalCarb = 0;
+    let totalFat = 0;
+    const matchedNames = [];
+
+    for (const seg of segments) {
+      const lower = seg.toLowerCase();
+      // Parse quantity multiplier (e.g., "2 rotis", "1.5 cups", "half bowl", "200g")
+      let mult = 1;
+      if (/\bhalf\b|\b1\/2\b/.test(lower)) mult = 0.5;
+      else {
+        const gramMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|grams)\b/);
+        const qtyMatch = lower.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(?:cups?|katoris?|bowls?|pcs?|pieces?|rotis?|phulkas?|chapatis?|eggs?|whites?|idlis?|dosas?|parathas?|naans?|chillas?|scoops?|tbsp|tsp|bananas?|\b)/);
+        if (gramMatch) {
+          mult = Math.max(0.2, Number(gramMatch[1]) / 100);
+        } else if (qtyMatch) {
+          mult = Math.max(0.25, Math.min(10, Number(qtyMatch[1])));
+        }
+      }
+
+      // Find longest matching key
+      let best = null;
+      let bestLen = 0;
+      for (const item of db) {
+        for (const k of item.keys) {
+          if (lower.includes(k) && k.length > bestLen) {
+            best = item;
+            bestLen = k.length;
+          }
+        }
+      }
+      if (best) {
+        totalCal += Math.round(best.calories * mult);
+        totalPro += Math.round(best.protein * mult);
+        totalCarb += Math.round(best.carbs * mult);
+        totalFat += Math.round(best.fats * mult);
+        matchedNames.push(`${seg} (${best.unit})`);
+      }
+    }
+
+    if (!matchedNames.length) return null;
+    return {
+      name: text.charAt(0).toUpperCase() + text.slice(1),
+      calories: totalCal,
+      protein: totalPro,
+      carbs: totalCarb,
+      fats: totalFat,
+      servingNote: `Offline estimate based on: ${matchedNames.join(' + ')}. Add a Gemini key in Plan for exact AI & photo scanning.`,
+      detectedType: 'text',
+      confidence: 'medium'
+    };
+  }
+
+  function applyEstimateToCustomForm(est) {
+    if (!est) return;
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val;
+    };
+    setVal('meal-name', est.name || '');
+    setVal('meal-cal', est.calories || 0);
+    setVal('meal-pro', est.protein || 0);
+    setVal('meal-carb', est.carbs || 0);
+    setVal('meal-fat', est.fats || 0);
+  }
+
+  async function runAiFoodEstimate({ text = '', file = null }) {
+    aiFoodState.loading = true;
+    aiFoodState.error = '';
+    aiFoodState.result = null;
+    aiFoodState.inputText = text;
+    if (file) {
+      try {
+        const compressed = await compressImageFile(file, 1024, 0.78);
+        aiFoodState.photoPreviewUrl = compressed.dataUrl;
+        aiFoodState._pendingImage = compressed;
+      } catch (err) {
+        aiFoodState.loading = false;
+        aiFoodState.error = err.message || 'Could not process photo';
+        renderNutrition();
+        return;
+      }
+    } else {
+      aiFoodState._pendingImage = null;
+      aiFoodState.photoPreviewUrl = '';
+    }
+    renderNutrition();
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.ai?.geminiApiKey) headers['x-gemini-key'] = state.ai.geminiApiKey;
+
+    try {
+      const res = await fetch('./api/analyze-food', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          text,
+          imageBase64: aiFoodState._pendingImage ? aiFoodState._pendingImage.base64 : '',
+          mimeType: aiFoodState._pendingImage ? aiFoodState._pendingImage.mimeType : 'image/jpeg'
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.estimate) {
+        aiFoodState.result = data.estimate;
+        aiFoodState.sourceLabel = 'Gemini 2.5 Flash';
+        aiFoodState.loading = false;
+        renderNutrition();
+        applyEstimateToCustomForm(data.estimate);
+        showToast('Macros estimated with Gemini!');
+        return;
+      }
+
+      // If text-only and no API key / offline, use built-in Indian food lookup seamlessly
+      if (!file && text) {
+        const offline = estimateFoodOffline(text);
+        if (offline) {
+          aiFoodState.result = offline;
+          aiFoodState.sourceLabel = 'Instant Indian Lookup';
+          aiFoodState.loading = false;
+          renderNutrition();
+          applyEstimateToCustomForm(offline);
+          showToast('Auto-filled rough Indian macro estimate!');
+          return;
+        }
+      }
+      throw new Error(data.error || 'Could not estimate food');
+    } catch (err) {
+      if (!file && text) {
+        const offline = estimateFoodOffline(text);
+        if (offline) {
+          aiFoodState.result = offline;
+          aiFoodState.sourceLabel = 'Instant Indian Lookup';
+          aiFoodState.loading = false;
+          renderNutrition();
+          applyEstimateToCustomForm(offline);
+          return;
+        }
+      }
+      aiFoodState.loading = false;
+      aiFoodState.error = err.message || 'Could not reach Gemini AI';
+      renderNutrition();
+    }
+  }
+
+  // ---------- Live AI Camera Form Coach ----------
+  function speakCoachCue(text) {
+    if (!formCoach.voiceEnabled || !text || !window.speechSynthesis) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+    } catch {
+      // Ignore speech errors
+    }
+  }
+
+  function stopFormCoachCamera() {
+    if (formCoach.autoTimer) {
+      clearInterval(formCoach.autoTimer);
+      formCoach.autoTimer = null;
+    }
+    formCoach.autoLoop = false;
+    if (formCoach.stream) {
+      formCoach.stream.getTracks().forEach((t) => t.stop());
+      formCoach.stream = null;
+    }
+  }
+
+  async function startFormCoachStream() {
+    stopFormCoachCamera();
+    formCoach.error = '';
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Camera access requires Safari on HTTPS.');
+      }
+      formCoach.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: formCoach.facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      renderFormCoachModal();
+      const vid = document.getElementById('coach-video-el');
+      if (vid && formCoach.stream) {
+        vid.srcObject = formCoach.stream;
+        vid.play().catch(() => {});
+      }
+    } catch (err) {
+      formCoach.error = err.message || 'Could not start camera. Allow camera permission in Safari.';
+      renderFormCoachModal();
+    }
+  }
+
+  function openFormCoach(ex) {
+    formCoach.open = true;
+    formCoach.exercise = ex;
+    formCoach.feedback = null;
+    formCoach.error = '';
+    renderFormCoachModal();
+    startFormCoachStream();
+  }
+
+  function closeFormCoach() {
+    stopFormCoachCamera();
+    formCoach.open = false;
+    formCoach.exercise = null;
+    const root = document.getElementById('form-coach-root');
+    if (root) root.remove();
+  }
+
+  function snapVideoFrameBase64() {
+    const vid = document.getElementById('coach-video-el');
+    if (!vid || !vid.videoWidth) return null;
+    const w = Math.min(640, vid.videoWidth);
+    const h = Math.round((w / vid.videoWidth) * vid.videoHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d').drawImage(vid, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', 0.7).split(',')[1] || null;
+  }
+
+  async function captureRepAndAnalyze() {
+    if (formCoach.analyzing || !formCoach.exercise) return;
+    formCoach.analyzing = true;
+    formCoach.error = '';
+    renderFormCoachModal();
+
+    try {
+      const frames = [];
+      const f1 = snapVideoFrameBase64();
+      if (f1) frames.push(f1);
+      await new Promise((r) => setTimeout(r, 850));
+      if (!formCoach.open) return;
+      const f2 = snapVideoFrameBase64();
+      if (f2) frames.push(f2);
+      await new Promise((r) => setTimeout(r, 850));
+      if (!formCoach.open) return;
+      const f3 = snapVideoFrameBase64();
+      if (f3) frames.push(f3);
+
+      if (!frames.length) throw new Error('Camera not ready yet — wait 1 second and try again.');
+
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.ai?.geminiApiKey) headers['x-gemini-key'] = state.ai.geminiApiKey;
+
+      const res = await fetch('./api/form-check', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          exerciseName: formCoach.exercise.name,
+          cue: formCoach.exercise.cue || '',
+          frames
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not analyze posture');
+
+      formCoach.feedback = data.feedback;
+      speakCoachCue(data.feedback.spokenCue);
+    } catch (err) {
+      formCoach.error = err.message || 'Form check failed';
+      if (formCoach.autoLoop) {
+        clearInterval(formCoach.autoTimer);
+        formCoach.autoTimer = null;
+        formCoach.autoLoop = false;
+      }
+    } finally {
+      formCoach.analyzing = false;
+      if (formCoach.open) renderFormCoachModal();
+    }
+  }
+
+  function renderFormCoachModal() {
+    let root = document.getElementById('form-coach-root');
+    if (!formCoach.open || !formCoach.exercise) {
+      if (root) root.remove();
+      return;
+    }
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'form-coach-root';
+      document.body.appendChild(root);
+    }
+    const ex = formCoach.exercise;
+    const fb = formCoach.feedback;
+    const verdictLabels = { good: '✓ Form Looks Solid', tweak: '⚡ Minor Tweak', fix: '⚠ Fix Posture', reposition: '📷 Reposition Camera' };
+
+    root.innerHTML = `
+      <div class="coach-overlay">
+        <div class="coach-sheet">
+          <div class="row-between">
+            <div>
+              <div class="card-eyebrow" style="margin:0;">🎥 Gemini AI Live Form Coach</div>
+              <h3 style="margin:3px 0 0;font-size:16px;">${esc(ex.name)}</h3>
+            </div>
+            <button type="button" class="icon-btn" id="close-coach-btn" aria-label="Close">✕</button>
+          </div>
+          <video id="coach-video-el" class="coach-video" autoplay playsinline muted></video>
+          <div class="row-gap" style="flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" id="coach-capture-btn" style="flex:1;" ${formCoach.analyzing ? 'disabled' : ''}>
+              ${formCoach.analyzing ? 'Analyzing 3s Rep…' : 'Capture 3s Rep & Check Form'}
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="coach-flip-btn">🔄 Flip</button>
+          </div>
+          <div class="row-gap" style="flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="coach-autoloop-btn" style="flex:1;">
+              ${formCoach.autoLoop ? '⏹ Stop Auto-Coach (6s)' : '▶ Hands-Free Auto-Coach (6s)'}
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="coach-voice-btn">
+              ${formCoach.voiceEnabled ? '🔊 Voice ON' : '🔇 Voice OFF'}
+            </button>
+          </div>
+          ${formCoach.error ? `<div class="alert-banner" style="padding:9px 11px;font-size:12.5px;">${esc(formCoach.error)}</div>` : ''}
+          ${fb ? `
+            <div class="coach-result ${esc(fb.verdict)}">
+              <div class="row-between" style="margin-bottom:6px;">
+                <strong style="font-size:13.5px;">${esc(verdictLabels[fb.verdict] || 'Feedback')}</strong>
+              </div>
+              <p style="margin:0 0 8px;font-size:13.5px;color:var(--cyan);">"${esc(fb.spokenCue)}"</p>
+              ${fb.goodPoints?.length ? `<div class="small" style="color:var(--mint);margin-bottom:4px;"><strong>Good:</strong> ${esc(fb.goodPoints.join(' • '))}</div>` : ''}
+              ${fb.fixes?.length ? `<div class="small" style="color:var(--amber);"><strong>Fix:</strong> ${esc(fb.fixes.join(' • '))}</div>` : ''}
+            </div>
+          ` : `<p class="small muted" style="margin:0;">Prop your iPhone up so your full torso/movement is visible, then tap Capture (or Hands-Free Auto-Coach) to get spoken posture feedback from Gemini.</p>`}
+          <button type="button" class="btn btn-secondary btn-sm" id="copy-gemini-live-prompt">
+            📋 Copy Prompt for Native Gemini Live Video App
+          </button>
+        </div>
+      </div>
+    `;
+
+    // Re-attach live stream after re-render
+    const vid = document.getElementById('coach-video-el');
+    if (vid && formCoach.stream) {
+      vid.srcObject = formCoach.stream;
+      vid.play().catch(() => {});
+    }
+  }
+
   // ---------- Header & Tabs ----------
   function updateHeader() {
     const titles = {
@@ -1092,6 +1496,7 @@
             <div class="ex-action-row">
               ${ex.startWeight ? `<span class="start-weight-pill">Start: ${esc(ex.startWeight)}</span>` : ''}
               <a href="${demoUrl}" target="_blank" rel="noopener noreferrer" class="demo-link">▶ Form Demo</a>
+              <button type="button" class="swap-btn" data-open-coach="${esc(ex.id)}">🎥 AI Form Check</button>
               ${ex.swap ? `
                 <button type="button" class="swap-btn ${ex.isSwapped ? 'swapped' : ''}" data-swap-ex="${ex.baseId}">
                   ⇄ ${ex.isSwapped ? 'Back to Primary' : 'Swap Machine'}
@@ -1101,6 +1506,8 @@
                 <button type="button" class="swap-btn" data-hold-timer="${ex.hasHoldTimerSec}">⏱ ${ex.hasHoldTimerSec}s Hold</button>
               ` : ''}
             </div>
+
+            ${ex.science ? `<div class="science-note">🔬 ${esc(ex.science)}</div>` : ''}
 
             ${footProtection && ex.standingFootLoad && !ex.isSwapped && ex.swap ? `
               <div class="info-banner" style="margin-bottom:8px;padding:8px 10px;font-size:12px;">
@@ -1158,10 +1565,13 @@
       ${workout.cardioFinisher ? `
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Cardio Finisher (Low-Impact)</h3>
+            <h3 class="card-title">${footProtection ? 'Cardio Finisher (Foot-Safe Auto-Swap)' : 'Fat-Burn Cardio Finisher'}</h3>
             <span class="badge badge-mint">${workout.cardioFinisher.durationMin} min</span>
           </div>
-          <p class="muted" style="margin:0 0 10px;"><strong>${esc(workout.cardioFinisher.name)}:</strong> ${esc(workout.cardioFinisher.cue)}</p>
+          <p class="muted" style="margin:0 0 10px;">
+            <strong>${esc(footProtection && workout.cardioFinisher.footSafeAlt ? workout.cardioFinisher.footSafeAlt : workout.cardioFinisher.name)}:</strong>
+            ${esc(workout.cardioFinisher.cue)}
+          </p>
           <div class="cardio-timer-box">
             <div>
               <div class="small muted">Zone 2 Timer</div>
@@ -1261,6 +1671,47 @@
             <div class="bar-track"><div class="bar-fill bar-fat" style="width:${fatPct}%"></div></div>
           </div>
         </div>
+      </div>
+
+      <div class="card ai-scanner-card">
+        <div class="card-header">
+          <h3 class="card-title">✨ AI Smart Food &amp; Label Scanner</h3>
+          <span class="badge badge-mint">Gemini 2.5</span>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">
+          Type what you ate (e.g., <em>"1 cup paneer bhurji + 2 rotis"</em>) OR snap a photo of a meal or packaged roti/food nutrition label to auto-fill macros!
+        </p>
+        <form id="ai-food-form" style="display:flex;flex-direction:column;gap:8px;">
+          <input id="ai-food-input" class="text-input" type="text"
+            placeholder="e.g., 1 cup paneer bhurji, or 1 roti (with label photo)" value="${esc(aiFoodState.inputText)}" />
+          <div class="row-gap">
+            <button type="submit" class="btn btn-primary" style="flex:1;" ${aiFoodState.loading ? 'disabled' : ''}>
+              ${aiFoodState.loading ? 'Estimating…' : '✨ Auto-Estimate Macros'}
+            </button>
+            <label class="camera-label-btn">
+              📷 Snap Photo / Label
+              <input type="file" id="ai-food-photo-input" accept="image/*" style="display:none;" />
+            </label>
+          </div>
+        </form>
+        ${aiFoodState.photoPreviewUrl ? `<img src="${aiFoodState.photoPreviewUrl}" alt="Scanned food" class="photo-thumb" />` : ''}
+        ${aiFoodState.error ? `<div class="alert-banner" style="margin-top:8px;padding:8px 10px;font-size:12.5px;">${esc(aiFoodState.error)}</div>` : ''}
+        ${aiFoodState.result ? `
+          <div class="ai-preview-box">
+            <div class="row-between" style="margin-bottom:4px;">
+              <strong style="font-size:14px;">${esc(aiFoodState.result.name)}</strong>
+              <span class="badge badge-violet">${esc(aiFoodState.sourceLabel || 'Estimated')}</span>
+            </div>
+            <div class="num" style="font-size:15px;font-weight:750;color:var(--mint);margin-bottom:4px;">
+              ${aiFoodState.result.calories} kcal • ${aiFoodState.result.protein}g P • ${aiFoodState.result.carbs}g C • ${aiFoodState.result.fats}g F
+            </div>
+            ${aiFoodState.result.servingNote ? `<p class="small muted" style="margin:0 0 10px;">${esc(aiFoodState.result.servingNote)}</p>` : ''}
+            <div class="row-gap">
+              <button type="button" class="btn btn-primary btn-sm" id="ai-log-now-btn" style="flex:1;">+ Log to ${esc(formatDateNice(date))}</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="ai-save-staple-btn">★ Save as 1-Tap Staple</button>
+            </div>
+          </div>
+        ` : ''}
       </div>
 
       ${gapPicks.length ? `
@@ -1620,6 +2071,20 @@
       : [];
 
     el.innerHTML = `
+      <div class="card ai-scanner-card">
+        <div class="card-header">
+          <h3 class="card-title">✨ Gemini AI Setup (Food &amp; Live Form)</h3>
+          <span class="badge ${state.ai?.geminiApiKey ? 'badge-mint' : 'badge-amber'}">${state.ai?.geminiApiKey ? 'Key Saved' : 'Vercel / Key'}</span>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">
+          Powers <strong>Photo/Nutrition-Label Scanning</strong>, <strong>Natural-Language Macro Estimation</strong>, and <strong>Live Camera Posture Coaching</strong>. Get a free key at <strong>aistudio.google.com/apikey</strong> (or set <code>GEMINI_API_KEY</code> in Vercel Env Vars).
+        </p>
+        <form id="gemini-key-form" class="row-gap">
+          <input id="gemini-key-input" class="text-input" type="password" placeholder="AIzaSy... (optional if set on Vercel)" value="${esc(state.ai?.geminiApiKey || '')}" style="flex:1;" />
+          <button type="submit" class="btn btn-primary" style="width:auto;">Save</button>
+        </form>
+      </div>
+
       <div class="card card-hero">
         <div class="card-header">
           <h3 class="card-title">Apple Calendar &amp; Travel Sync</h3>
@@ -1953,6 +2418,103 @@
       uiOpen.warmup = true;
       saveState();
       renderWorkout();
+      return;
+    }
+
+    // AI Food & Form Coach buttons
+    if (target.id === 'ai-log-now-btn' && aiFoodState.result) {
+      const r = aiFoodState.result;
+      const d = state.selectedNutritionDate || todayISO();
+      state.mealsByDate[d] = state.mealsByDate[d] || [];
+      state.mealsByDate[d].unshift({
+        id: `meal_${Date.now()}`,
+        name: r.name,
+        calories: r.calories,
+        protein: r.protein,
+        carbs: r.carbs,
+        fats: r.fats
+      });
+      aiFoodState.result = null;
+      aiFoodState.photoPreviewUrl = '';
+      aiFoodState.inputText = '';
+      saveState();
+      renderNutrition();
+      showToast(`Logged ${r.name} (+${r.protein}g P)`);
+      return;
+    }
+
+    if (target.id === 'ai-save-staple-btn' && aiFoodState.result) {
+      const r = aiFoodState.result;
+      state.staples.unshift({
+        id: `custom_${Date.now()}`,
+        name: r.name,
+        calories: r.calories,
+        protein: r.protein,
+        carbs: r.carbs,
+        fats: r.fats,
+        tag: 'Veg'
+      });
+      saveState();
+      renderNutrition();
+      showToast(`Saved "${r.name}" to 1-tap staples!`);
+      return;
+    }
+
+    if (target.dataset.openCoach) {
+      const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
+      const draft = getDraftForWorkout(workout);
+      const resolved = workout.exercises.map((b) => resolveExercise(b, draft));
+      const ex = resolved.find((x) => x.id === target.dataset.openCoach);
+      if (ex) openFormCoach(ex);
+      return;
+    }
+
+    if (target.id === 'close-coach-btn') {
+      closeFormCoach();
+      return;
+    }
+
+    if (target.id === 'coach-capture-btn') {
+      captureRepAndAnalyze();
+      return;
+    }
+
+    if (target.id === 'coach-flip-btn') {
+      formCoach.facingMode = formCoach.facingMode === 'user' ? 'environment' : 'user';
+      startFormCoachStream();
+      return;
+    }
+
+    if (target.id === 'coach-voice-btn') {
+      formCoach.voiceEnabled = !formCoach.voiceEnabled;
+      renderFormCoachModal();
+      return;
+    }
+
+    if (target.id === 'coach-autoloop-btn') {
+      if (formCoach.autoLoop) {
+        clearInterval(formCoach.autoTimer);
+        formCoach.autoTimer = null;
+        formCoach.autoLoop = false;
+        renderFormCoachModal();
+      } else {
+        formCoach.autoLoop = true;
+        renderFormCoachModal();
+        captureRepAndAnalyze();
+        formCoach.autoTimer = setInterval(() => {
+          if (formCoach.open && formCoach.autoLoop && !formCoach.analyzing) {
+            captureRepAndAnalyze();
+          }
+        }, 6500);
+      }
+      return;
+    }
+
+    if (target.id === 'copy-gemini-live-prompt' && formCoach.exercise) {
+      const prompt = `Watch me via live video as I perform ${formCoach.exercise.name}. Give me short, real-time spoken posture and tempo feedback while I lift. Key cue: ${formCoach.exercise.cue} Keep in mind I'm a beginner desk worker with mild plantar fasciitis in one foot.`;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(prompt).then(() => showToast('Copied! Paste into Gemini Live Video.')).catch(() => showToast('Copy failed'));
+      }
       return;
     }
 
@@ -2336,8 +2898,14 @@
     }
   });
 
-  // Select changes & Backup file import
+  // Select changes, AI Photo Upload & Backup file import
   document.addEventListener('change', (e) => {
+    if (e.target.id === 'ai-food-photo-input' && e.target.files?.[0]) {
+      const note = document.getElementById('ai-food-input')?.value.trim() || '';
+      runAiFoodEstimate({ text: note, file: e.target.files[0] });
+      return;
+    }
+
     if (e.target.id === 'progress-lift-select') {
       state.selectedProgressLift = e.target.value;
       saveState();
@@ -2369,6 +2937,25 @@
   document.addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target;
+
+    if (form.id === 'ai-food-form') {
+      const q = document.getElementById('ai-food-input')?.value.trim() || '';
+      if (!q) {
+        showToast('Type a food or snap a photo first!');
+        return;
+      }
+      runAiFoodEstimate({ text: q, file: null });
+      return;
+    }
+
+    if (form.id === 'gemini-key-form') {
+      state.ai = state.ai || {};
+      state.ai.geminiApiKey = document.getElementById('gemini-key-input')?.value.trim() || '';
+      saveState();
+      renderPlan();
+      showToast(state.ai.geminiApiKey ? 'Gemini API key saved!' : 'Gemini API key cleared');
+      return;
+    }
 
     if (form.id === 'custom-meal-form') {
       const name = document.getElementById('meal-name').value.trim();
