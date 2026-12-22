@@ -1,4 +1,4 @@
-const CACHE_NAME = 'recompos-v2';
+const CACHE_NAME = 'recompos-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -27,8 +27,8 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first so GitHub/Vercel deploys show up immediately on iPhone,
-// with seamless offline cache fallback inside the gym.
+// Network-first so GitHub/Vercel updates load immediately when online,
+// with offline cache fallback inside the gym.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(

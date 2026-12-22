@@ -2,7 +2,7 @@
   const STORAGE_KEY = 'recompos_state_v1';
   const DATA = window.RECOMP_DATA;
 
-  // ---------- Helpers ----------
+  // ---------- Date & Format Helpers ----------
   const todayISO = () => {
     const d = new Date();
     const y = d.getFullYear();
@@ -28,6 +28,14 @@
     });
   };
 
+  const getCurrentWeekDates = () => {
+    const now = new Date();
+    const dayOfWeek = (now.getDay() + 6) % 7; // Mon=0 ... Sun=6
+    const mondayISO = shiftISO(todayISO(), -dayOfWeek);
+    const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return labels.map((label, i) => ({ label, iso: shiftISO(mondayISO, i) }));
+  };
+
   const esc = (str) =>
     String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -42,27 +50,42 @@
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   };
 
-  // ---------- Default State ----------
+  const parseTopRep = (repRange) => {
+    const matches = String(repRange || '').match(/\d+/g);
+    if (!matches || !matches.length) return null;
+    return Number(matches[matches.length - 1]);
+  };
+
+  // ---------- Ephemeral UI State (Survives Re-Renders!) ----------
+  let lastKnownToday = todayISO();
+  const uiOpen = {
+    warmup: false,
+    wrapToday: false,
+    wrapWorkout: false,
+    mealTpl_0: true,
+    mealTpl_1: false
+  };
+  let confirmResetArmed = false;
+  let confirmDiscardArmed = false;
+
+  // ---------- Persistent State ----------
   function createDefaultState() {
     return {
       staplesVersion: DATA.staplesVersion || 2,
       settings: { ...DATA.defaultSettings, startDate: todayISO() },
       staples: DATA.defaultStaples.map((s) => ({ ...s })),
       stapleFilter: 'all',
+      portionMult: 1,
       activeTab: 'today',
       selectedWorkoutId: 'upper-a',
       selectedNutritionDate: todayISO(),
-      // In-progress workout drafts keyed by workoutId
+      selectedProgressLift: '',
+      lastBackupDate: null,
       draftWorkouts: {},
-      // Completed workout sessions
       workoutHistory: [],
-      // Meals keyed by YYYY-MM-DD -> [{ id, name, calories, protein, carbs, fats, time }]
       mealsByDate: {},
-      // Habits keyed by YYYY-MM-DD -> { water: true, ... }
       habitsByDate: {},
-      // Foot comfort (1=pain-free ... 5=sore) keyed by YYYY-MM-DD
       footByDate: {},
-      // Body metrics: [{ date, value }]
       weights: [{ date: todayISO(), value: 146.0 }],
       waists: []
     };
@@ -85,6 +108,9 @@
         ...base,
         ...parsed,
         staplesVersion: DATA.staplesVersion || 2,
+        // Bug fix #2: Always start on today's date when opening the app
+        selectedNutritionDate: todayISO(),
+        portionMult: parsed.portionMult || 1,
         settings: { ...base.settings, ...(parsed.settings || {}) },
         staples: mergedStaples
       };
@@ -110,45 +136,61 @@
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2300);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
   }
 
-  // ---------- Web Audio Chime ----------
-  function playChime() {
+  // ---------- iOS-Safe Shared Web Audio ----------
+  let sharedAudioCtx = null;
+  function unlockAudio() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      [660, 880].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + i * 0.16);
-        gain.gain.setValueAtTime(0.001, now + i * 0.16);
-        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.16 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.16 + 0.28);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + i * 0.16);
-        osc.stop(now + i * 0.16 + 0.3);
-      });
+      if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+      if (sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume();
     } catch {
-      // Ignore audio errors on locked devices
+      // Ignore if unavailable
     }
   }
 
-  // ---------- Rest Timer (Wall-Clock Accurate) ----------
+  function playChime() {
+    try {
+      unlockAudio();
+      if (!sharedAudioCtx) return;
+      const now = sharedAudioCtx.currentTime;
+      [660, 880, 1100].forEach((freq, i) => {
+        const osc = sharedAudioCtx.createOscillator();
+        const gain = sharedAudioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.14);
+        gain.gain.setValueAtTime(0.001, now + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.14 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.26);
+        osc.connect(gain);
+        gain.connect(sharedAudioCtx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.28);
+      });
+    } catch {
+      // Ignore audio errors on muted devices
+    }
+  }
+
+  // ---------- Rest / Hold Timer (Wall-Clock Accurate) ----------
   const restTimer = {
+    label: 'REST TIMER',
     totalSec: 90,
     endAt: null,
     intervalId: null
   };
 
-  function startRestTimer(seconds) {
-    restTimer.totalSec = Math.max(15, seconds);
+  function startRestTimer(seconds, label = 'REST TIMER') {
+    unlockAudio();
+    restTimer.label = label;
+    restTimer.totalSec = Math.max(10, seconds);
     restTimer.endAt = Date.now() + restTimer.totalSec * 1000;
-    document.getElementById('rest-timer-bar').classList.remove('hidden');
+    const bar = document.getElementById('rest-timer-bar');
+    bar.querySelector('.rest-label').textContent = label;
+    bar.classList.remove('hidden');
     updateRestTimerUI();
     clearInterval(restTimer.intervalId);
     restTimer.intervalId = setInterval(updateRestTimerUI, 250);
@@ -176,10 +218,10 @@
     const display = document.getElementById('rest-timer-display');
     const fill = document.getElementById('rest-progress-fill');
     if (remSec <= 0) {
+      const doneLbl = restTimer.label === 'HOLD TIMER' ? 'Hold complete!' : 'Rest complete — ready for next set!';
       stopRestTimer();
       playChime();
-      if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
-      showToast('Rest complete — ready for your next set!');
+      showToast(doneLbl);
       return;
     }
     display.textContent = formatMMSS(remSec);
@@ -187,13 +229,97 @@
     fill.style.width = `${pct}%`;
   }
 
-  // ---------- Derived Calculations ----------
+  // ---------- Interactive Zone 2 Cardio Timer ----------
+  const cardioTimer = {
+    workoutId: null,
+    remainingSec: 0,
+    endAt: null,
+    running: false,
+    intervalId: null
+  };
+
+  function getCardioRemainingSec(workout) {
+    if (!workout || !workout.cardioFinisher) return 0;
+    if (cardioTimer.workoutId !== workout.id) {
+      return workout.cardioFinisher.durationMin * 60;
+    }
+    if (cardioTimer.running && cardioTimer.endAt) {
+      return Math.max(0, (cardioTimer.endAt - Date.now()) / 1000);
+    }
+    return cardioTimer.remainingSec;
+  }
+
+  function toggleCardioTimer(workout) {
+    if (!workout || !workout.cardioFinisher) return;
+    unlockAudio();
+    if (cardioTimer.workoutId !== workout.id) {
+      clearInterval(cardioTimer.intervalId);
+      cardioTimer.workoutId = workout.id;
+      cardioTimer.remainingSec = workout.cardioFinisher.durationMin * 60;
+      cardioTimer.running = false;
+      cardioTimer.endAt = null;
+    }
+    if (cardioTimer.running) {
+      cardioTimer.remainingSec = Math.max(0, (cardioTimer.endAt - Date.now()) / 1000);
+      cardioTimer.running = false;
+      cardioTimer.endAt = null;
+      clearInterval(cardioTimer.intervalId);
+    } else {
+      if (cardioTimer.remainingSec <= 1) {
+        cardioTimer.remainingSec = workout.cardioFinisher.durationMin * 60;
+      }
+      cardioTimer.running = true;
+      cardioTimer.endAt = Date.now() + cardioTimer.remainingSec * 1000;
+      clearInterval(cardioTimer.intervalId);
+      cardioTimer.intervalId = setInterval(updateCardioTimerUI, 300);
+    }
+    renderWorkout();
+  }
+
+  function resetCardioTimer(workout) {
+    if (!workout || !workout.cardioFinisher) return;
+    clearInterval(cardioTimer.intervalId);
+    cardioTimer.workoutId = workout.id;
+    cardioTimer.remainingSec = workout.cardioFinisher.durationMin * 60;
+    cardioTimer.running = false;
+    cardioTimer.endAt = null;
+    renderWorkout();
+  }
+
+  function updateCardioTimerUI() {
+    if (!cardioTimer.running || !cardioTimer.endAt) return;
+    const rem = (cardioTimer.endAt - Date.now()) / 1000;
+    const el = document.getElementById('cardio-timer-display');
+    if (rem <= 0) {
+      clearInterval(cardioTimer.intervalId);
+      cardioTimer.running = false;
+      cardioTimer.remainingSec = 0;
+      cardioTimer.endAt = null;
+      const workout = DATA.workouts.find((w) => w.id === cardioTimer.workoutId);
+      if (workout) {
+        const draft = getDraftForWorkout(workout);
+        draft.cardioDone = true;
+        saveState();
+      }
+      playChime();
+      showToast('Zone 2 Cardio complete! Marked done.');
+      if (state.activeTab === 'workout') renderWorkout();
+      return;
+    }
+    if (el) el.textContent = formatMMSS(rem);
+  }
+
+  // ---------- Derived Helpers ----------
   function getCurrentWeek() {
     const start = state.settings.startDate || todayISO();
     const [sy, sm, sd] = start.split('-').map(Number);
     const [ty, tm, td] = todayISO().split('-').map(Number);
     const diffDays = Math.floor((new Date(ty, tm - 1, td) - new Date(sy, sm - 1, sd)) / 86400000);
     return Math.max(1, Math.floor(Math.max(0, diffDays) / 7) + 1);
+  }
+
+  function getTodayFootScore() {
+    return state.footByDate[todayISO()] || 0;
   }
 
   function getNextRecommendedWorkout() {
@@ -215,43 +341,68 @@
     return null;
   }
 
+  function isReadyForWeightIncrease(exerciseId, repRange) {
+    const topRep = parseTopRep(repRange);
+    if (!topRep || String(repRange).includes('min') || String(repRange).includes('sec')) return false;
+    const prev = getLastExerciseLog(exerciseId);
+    if (!prev) return false;
+    const completed = prev.filter((s) => s.done && Number(s.weight) > 0 && Number(s.reps) > 0);
+    if (completed.length < 2) return false;
+    return completed.every((s) => Number(s.reps) >= topRep);
+  }
+
+  function resolveExercise(baseEx, draft) {
+    const isSwapped = !!(draft && draft.swaps && draft.swaps[baseEx.id] && baseEx.swap);
+    if (!isSwapped) {
+      return { ...baseEx, baseId: baseEx.id, isSwapped: false };
+    }
+    return {
+      ...baseEx,
+      ...baseEx.swap,
+      baseId: baseEx.id,
+      sets: baseEx.sets,
+      isSwapped: true
+    };
+  }
+
   function getDraftForWorkout(workout) {
-    const existing = state.draftWorkouts[workout.id];
+    let draft = state.draftWorkouts[workout.id];
     const targetSetsFor = (ex) => {
       if (state.settings.tonightLightMode && ex.sets > 2) return 2;
       return ex.sets;
     };
 
-    if (!existing) {
-      const draft = {
+    if (!draft) {
+      draft = {
         warmupDone: {},
+        swaps: {},
+        footOverride: {},
         cardioDone: false,
         exercises: {}
       };
-      workout.exercises.forEach((ex) => {
+      state.draftWorkouts[workout.id] = draft;
+    }
+    draft.swaps = draft.swaps || {};
+    draft.footOverride = draft.footOverride || {};
+    draft.warmupDone = draft.warmupDone || {};
+    draft.exercises = draft.exercises || {};
+
+    workout.exercises.forEach((baseEx) => {
+      const ex = resolveExercise(baseEx, draft);
+      const desired = targetSetsFor(ex);
+      if (!draft.exercises[ex.id]) {
         const prev = getLastExerciseLog(ex.id);
-        const count = targetSetsFor(ex);
-        draft.exercises[ex.id] = Array.from({ length: count }, (_, idx) => ({
+        draft.exercises[ex.id] = Array.from({ length: desired }, (_, idx) => ({
           weight: prev && prev[idx] && prev[idx].weight ? prev[idx].weight : '',
           reps: '',
           done: false
         }));
-      });
-      state.draftWorkouts[workout.id] = draft;
-      return draft;
-    }
-
-    // Ensure set count matches light mode if untouched
-    workout.exercises.forEach((ex) => {
-      const desired = targetSetsFor(ex);
-      if (!existing.exercises[ex.id]) {
-        existing.exercises[ex.id] = Array.from({ length: desired }, () => ({ weight: '', reps: '', done: false }));
       } else {
-        const arr = existing.exercises[ex.id];
+        const arr = draft.exercises[ex.id];
         const anyDone = arr.some((s) => s.done || s.reps !== '');
         if (!anyDone && arr.length !== desired) {
           const prev = getLastExerciseLog(ex.id);
-          existing.exercises[ex.id] = Array.from({ length: desired }, (_, idx) => ({
+          draft.exercises[ex.id] = Array.from({ length: desired }, (_, idx) => ({
             weight: prev && prev[idx] && prev[idx].weight ? prev[idx].weight : (arr[idx]?.weight || ''),
             reps: '',
             done: false
@@ -259,7 +410,7 @@
         }
       }
     });
-    return existing;
+    return draft;
   }
 
   function getDayMacros(iso) {
@@ -276,36 +427,51 @@
   }
 
   function getWeeklyWorkoutsCount() {
-    const cutoff = shiftISO(todayISO(), -6);
-    return state.workoutHistory.filter((w) => w.date >= cutoff).length;
+    const weekDates = getCurrentWeekDates().map((d) => d.iso);
+    const minDate = weekDates[0];
+    return state.workoutHistory.filter((w) => w.date >= minDate).length;
   }
 
   function getRollingWeightAvg(days = 7) {
     if (!state.weights.length) return null;
     const sorted = [...state.weights].sort((a, b) => a.date.localeCompare(b.date));
     const recent = sorted.slice(-days);
-    const sum = recent.reduce((acc, x) => acc + Number(x.value), 0);
-    return sum / recent.length;
+    return recent.reduce((acc, x) => acc + Number(x.value), 0) / recent.length;
+  }
+
+  function getLoggedLiftsMap() {
+    const map = new Map();
+    [...state.workoutHistory].reverse().forEach((sess) => {
+      (sess.exercises || []).forEach((ex) => {
+        const doneSets = (ex.sets || []).filter((s) => s.done && Number(s.weight) > 0);
+        if (!doneSets.length) return;
+        const maxW = Math.max(...doneSets.map((s) => Number(s.weight)));
+        if (!map.has(ex.id)) map.set(ex.id, { id: ex.id, name: ex.name, points: [] });
+        map.get(ex.id).points.push({ date: sess.date, value: maxW });
+      });
+    });
+    return map;
   }
 
   // ---------- Header & Tabs ----------
   function updateHeader() {
     const titles = {
       today: ['Today', new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })],
-      workout: ['Workout', 'Log sets • auto rest timer • foot-safe'],
+      workout: ['Workout', 'Log sets • 1-tap swaps • auto rest timer'],
       nutrition: ['Macros', `Target: ${state.settings.caloriesTarget} kcal • ${state.settings.proteinTarget}g protein`],
-      progress: ['Progress', 'Track recomp via weekly avg & waist'],
-      plan: ['Plan & Settings', 'Recomp playbook & data backup']
+      progress: ['Progress', 'Recomp trends & lift progression'],
+      plan: ['Plan & Settings', `RecompOS v${DATA.appVersion} • playbook & backup`]
     };
     const [t, sub] = titles[state.activeTab] || titles.today;
     document.getElementById('header-title').textContent = t;
     document.getElementById('header-subtitle').textContent = sub;
-    const week = getCurrentWeek();
-    document.getElementById('header-pill').textContent = `Week ${week} • ${getWeeklyWorkoutsCount()}/4 lifts`;
+    document.getElementById('header-pill').textContent = `Week ${getCurrentWeek()} • ${getWeeklyWorkoutsCount()}/4 lifts`;
   }
 
   function switchTab(tabId) {
     state.activeTab = tabId;
+    confirmResetArmed = false;
+    confirmDiscardArmed = false;
     saveState();
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
     const target = document.getElementById(`view-${tabId}`);
@@ -325,7 +491,7 @@
     const nextW = getNextRecommendedWorkout();
     const macros = getDayMacros(today);
     const habits = state.habitsByDate[today] || {};
-    const footScore = state.footByDate[today] || 0;
+    const footScore = getTodayFootScore();
     const calPct = Math.min(100, Math.round((macros.calories / state.settings.caloriesTarget) * 100));
     const proPct = Math.min(100, Math.round((macros.protein / state.settings.proteinTarget) * 100));
     const proLeft = Math.max(0, state.settings.proteinTarget - macros.protein);
@@ -333,7 +499,22 @@
     const week = getCurrentWeek();
     const workedOutToday = state.workoutHistory.some((w) => w.date === today);
 
+    const weekDays = getCurrentWeekDates();
+    const liftDatesSet = new Set(state.workoutHistory.map((w) => w.date));
+
     el.innerHTML = `
+      ${week >= 2 && state.settings.tonightLightMode ? `
+        <div class="info-banner">
+          <div class="row-between" style="align-items:flex-start;">
+            <div>
+              <strong>Week ${week} Graduation Ready!</strong><br/>
+              You finished Week 1's ramp-in. Ready to switch from 2 sets to full 3-set working volume?
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="graduate-week2-btn" style="margin-top:8px;">Upgrade to Full 3 Sets ✓</button>
+        </div>
+      ` : ''}
+
       <div class="card card-hero">
         <div class="card-eyebrow">${workedOutToday ? 'Session Logged Today ✓' : (week === 1 ? 'Start Tonight • Light Technique Phase' : 'Up Next In Your Split')}</div>
         <div class="row-between" style="align-items:flex-start;">
@@ -356,7 +537,26 @@
         </button>
       </div>
 
-      <details>
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">This Week's Consistency</h3>
+          <span class="badge badge-mint num">${getWeeklyWorkoutsCount()}/4 goal</span>
+        </div>
+        <div class="week-strip">
+          ${weekDays.map((d) => {
+            const lifted = liftDatesSet.has(d.iso);
+            const isToday = d.iso === today;
+            return `
+              <div class="week-day ${lifted ? 'lifted' : ''} ${isToday ? 'today' : ''}">
+                <span class="week-day-lbl">${d.label}</span>
+                <span class="week-day-dot">${lifted ? '✓' : '·'}</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <details data-acc-key="wrapToday" ${uiOpen.wrapToday ? 'open' : ''}>
         <summary>
           <span>Before &amp; After Your Workout</span>
           <span class="badge badge-violet">Evening Guide</span>
@@ -415,7 +615,7 @@
             <button type="button" class="foot-btn ${n >= 3 ? 'warn' : ''} ${footScore === n ? 'active' : ''}" data-foot-score="${n}">${n}</button>
           `).join('')}
         </div>
-        ${footScore >= 3 ? `<p class="small" style="margin:10px 0 0;color:var(--rose);">Foot feels tender today — stick to stationary bike/rowing for cardio, skip calf raises, and wear supportive sneakers.</p>` : ''}
+        ${footScore >= 3 ? `<p class="small" style="margin:10px 0 0;color:var(--rose);">Foot-Safe Protection Mode is active in your Workout tab (auto-skips calf raises &amp; offers seated leg swaps).</p>` : ''}
       </div>
 
       <div class="card">
@@ -446,11 +646,22 @@
     const el = document.getElementById('view-workout');
     const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId) || DATA.workouts[0];
     const draft = getDraftForWorkout(workout);
-    const totalSets = workout.exercises.reduce((acc, ex) => acc + (draft.exercises[ex.id]?.length || 0), 0);
-    const doneSets = workout.exercises.reduce(
-      (acc, ex) => acc + (draft.exercises[ex.id] || []).filter((s) => s.done).length,
-      0
-    );
+    const footScore = getTodayFootScore();
+    const footProtection = footScore >= 3;
+
+    const resolvedList = workout.exercises.map((baseEx) => resolveExercise(baseEx, draft));
+    const totalSets = resolvedList.reduce((acc, ex) => {
+      if (footProtection && ex.autoSkipWhenFootSore && !draft.footOverride[ex.baseId]) return acc;
+      return acc + (draft.exercises[ex.id]?.length || 0);
+    }, 0);
+    const doneSets = resolvedList.reduce((acc, ex) => {
+      if (footProtection && ex.autoSkipWhenFootSore && !draft.footOverride[ex.baseId]) return acc;
+      return acc + (draft.exercises[ex.id] || []).filter((s) => s.done).length;
+    }, 0);
+
+    const isLowerOrCardio = workout.id.startsWith('lower') || workout.id === 'stamina-day';
+    const cardioRem = getCardioRemainingSec(workout);
+    const cardioRunningThis = cardioTimer.running && cardioTimer.workoutId === workout.id;
 
     el.innerHTML = `
       <div class="day-pills">
@@ -460,6 +671,12 @@
           </button>
         `).join('')}
       </div>
+
+      ${footProtection && isLowerOrCardio ? `
+        <div class="alert-banner">
+          <strong>Foot-Safe Protection Active (Foot ${footScore}/5):</strong> Calf raises are auto-skipped today, and seated machine swaps are highlighted below. Stick to stationary bike or rowing for zero heel impact.
+        </div>
+      ` : ''}
 
       <div class="card">
         <div class="row-between">
@@ -478,7 +695,7 @@
         </div>
       </div>
 
-      <details>
+      <details data-acc-key="wrapWorkout" ${uiOpen.wrapWorkout ? 'open' : ''}>
         <summary>
           <span>Pre-Workout &amp; Post-Workout Checklist</span>
           <span class="badge badge-amber">Evening Prep</span>
@@ -499,7 +716,7 @@
         </div>
       </details>
 
-      <details>
+      <details data-acc-key="warmup" ${uiOpen.warmup ? 'open' : ''}>
         <summary>
           <span>8-Min Desk-Worker Warm-Up</span>
           <span class="badge badge-violet num">${Object.values(draft.warmupDone || {}).filter(Boolean).length}/${workout.warmup.length}</span>
@@ -517,19 +734,61 @@
         </div>
       </details>
 
-      ${workout.exercises.map((ex, exIdx) => {
+      ${resolvedList.map((ex, exIdx) => {
         const sets = draft.exercises[ex.id] || [];
         const prev = getLastExerciseLog(ex.id);
+        const readyUp = isReadyForWeightIncrease(ex.id, ex.repRange);
+        const autoSkipped = footProtection && ex.autoSkipWhenFootSore && !draft.footOverride[ex.baseId];
+        const demoUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(ex.demoQuery || ex.name + ' proper form')}`;
+
+        if (autoSkipped) {
+          return `
+            <div class="exercise-card" style="opacity:0.78;border-color:rgba(251,113,133,0.3);">
+              <div class="row-between">
+                <div>
+                  <h3 class="exercise-name">${exIdx + 1}. ${esc(ex.name)}</h3>
+                  <div class="exercise-meta" style="color:var(--rose);">Auto-skipped today — Foot Check-In is ${footScore}/5</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-foot-override="${ex.baseId}">Do Anyway</button>
+              </div>
+            </div>
+          `;
+        }
+
         return `
           <div class="exercise-card">
             <div class="exercise-top">
               <div>
                 <h3 class="exercise-name">${exIdx + 1}. ${esc(ex.name)}</h3>
-                <div class="exercise-meta">Target: ${sets.length} × ${esc(ex.repRange)} • Rest ${formatMMSS(ex.restSec)} • Alt: ${esc(ex.alt)}</div>
+                <div class="exercise-meta">Target: ${sets.length} × ${esc(ex.repRange)} • Rest ${formatMMSS(ex.restSec)}</div>
               </div>
-              ${ex.footSafe ? `<span class="badge badge-mint">Foot-Safe</span>` : ''}
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                ${ex.footSafe ? `<span class="badge badge-mint">Foot-Safe</span>` : ''}
+                ${readyUp ? `<span class="badge badge-amber">🔥 +5 lbs ready</span>` : ''}
+              </div>
             </div>
+
+            <div class="ex-action-row">
+              ${ex.startWeight ? `<span class="start-weight-pill">Start: ${esc(ex.startWeight)}</span>` : ''}
+              <a href="${demoUrl}" target="_blank" rel="noopener noreferrer" class="demo-link">▶ Form Demo</a>
+              ${ex.swap ? `
+                <button type="button" class="swap-btn ${ex.isSwapped ? 'swapped' : ''}" data-swap-ex="${ex.baseId}">
+                  ⇄ ${ex.isSwapped ? 'Back to Primary' : 'Swap Machine'}
+                </button>
+              ` : ''}
+              ${ex.hasHoldTimerSec ? `
+                <button type="button" class="swap-btn" data-hold-timer="${ex.hasHoldTimerSec}">⏱ ${ex.hasHoldTimerSec}s Hold</button>
+              ` : ''}
+            </div>
+
+            ${footProtection && ex.standingFootLoad && !ex.isSwapped && ex.swap ? `
+              <div class="info-banner" style="margin-bottom:8px;padding:8px 10px;font-size:12px;">
+                Foot feels tender today — <button type="button" data-swap-ex="${ex.baseId}" style="text-decoration:underline;font-weight:700;color:var(--amber);">tap to swap to ${esc(ex.swap.name)}</button>
+              </div>
+            ` : ''}
+
             <div class="cue-box">${esc(ex.cue)}</div>
+
             <div class="set-table">
               <div class="set-head">
                 <span>Set</span>
@@ -546,7 +805,7 @@
                     <div class="set-prev">${esc(p)}</div>
                     <input type="number" inputmode="decimal" step="0.5" placeholder="0" class="set-input"
                       data-ex-id="${ex.id}" data-set-idx="${sIdx}" data-field="weight" value="${esc(s.weight)}" />
-                    <input type="number" inputmode="numeric" placeholder="${esc(ex.repRange.split('–')[0])}" class="set-input"
+                    <input type="number" inputmode="numeric" placeholder="${esc(String(ex.repRange).split('–')[0])}" class="set-input"
                       data-ex-id="${ex.id}" data-set-idx="${sIdx}" data-field="reps" value="${esc(s.reps)}" />
                     <button type="button" class="set-done-btn"
                       data-toggle-set="${ex.id}" data-set-idx="${sIdx}" data-rest="${ex.restSec}">
@@ -556,8 +815,12 @@
                 `;
               }).join('')}
             </div>
+
             <div class="row-between" style="margin-top:10px;">
-              <button type="button" class="btn btn-secondary btn-sm" data-add-set="${ex.id}">+ Add Set</button>
+              <div class="row-gap">
+                <button type="button" class="btn btn-secondary btn-sm" data-add-set="${ex.id}">+ Set</button>
+                ${sets.length > 1 ? `<button type="button" class="btn btn-secondary btn-sm" data-remove-set="${ex.id}">− Set</button>` : ''}
+              </div>
               <button type="button" class="btn btn-secondary btn-sm" data-manual-rest="${ex.restSec}">⏱ Rest ${formatMMSS(ex.restSec)}</button>
             </div>
           </div>
@@ -571,6 +834,16 @@
             <span class="badge badge-mint">${workout.cardioFinisher.durationMin} min</span>
           </div>
           <p class="muted" style="margin:0 0 10px;"><strong>${esc(workout.cardioFinisher.name)}:</strong> ${esc(workout.cardioFinisher.cue)}</p>
+          <div class="cardio-timer-box">
+            <div>
+              <div class="small muted">Zone 2 Timer</div>
+              <div id="cardio-timer-display" class="cardio-timer-val">${formatMMSS(cardioRem)}</div>
+            </div>
+            <div class="row-gap">
+              <button type="button" class="btn btn-secondary btn-sm" id="cardio-timer-toggle">${cardioRunningThis ? 'Pause' : 'Start'}</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cardio-timer-reset">Reset</button>
+            </div>
+          </div>
           <button type="button" class="habit-item ${draft.cardioDone ? 'done' : ''}" id="toggle-cardio-done">
             <div class="habit-check">${draft.cardioDone ? '✓' : ''}</div>
             <div class="habit-text">
@@ -580,8 +853,11 @@
         </div>
       ` : ''}
 
-      <div class="row-gap">
-        <button type="button" class="btn btn-primary" id="finish-workout-btn">Finish & Save Workout ✓</button>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button type="button" class="btn btn-primary" id="finish-workout-btn">Finish &amp; Save Workout ✓</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="discard-draft-btn">
+          ${confirmDiscardArmed ? 'Tap Again to Clear Current Draft' : 'Clear / Reset Today’s Draft'}
+        </button>
       </div>
     `;
   }
@@ -592,10 +868,30 @@
     const date = state.selectedNutritionDate || todayISO();
     const meals = state.mealsByDate[date] || [];
     const totals = getDayMacros(date);
+    const mult = state.portionMult || 1;
     const calPct = Math.min(100, Math.round((totals.calories / state.settings.caloriesTarget) * 100));
     const proPct = Math.min(100, Math.round((totals.protein / state.settings.proteinTarget) * 100));
     const carbPct = Math.min(100, Math.round((totals.carbs / state.settings.carbsTarget) * 100));
     const fatPct = Math.min(100, Math.round((totals.fats / state.settings.fatsTarget) * 100));
+
+    const calLeft = Math.max(0, state.settings.caloriesTarget - totals.calories);
+    const proLeft = Math.max(0, state.settings.proteinTarget - totals.protein);
+    const prevDate = shiftISO(date, -1);
+    const hasYesterday = (state.mealsByDate[prevDate] || []).length > 0;
+
+    const filteredStaples = state.staples.filter((s) => {
+      if (state.stapleFilter === 'veg') return !s.tag || s.tag === 'Veg';
+      if (state.stapleFilter === 'nonveg') return s.tag === 'Egg' || s.tag === 'Chicken';
+      return true;
+    });
+
+    // Smart "Close Your Protein Gap" picks
+    const gapPicks = proLeft >= 15
+      ? filteredStaples
+          .filter((s) => s.protein >= 15 && s.calories <= Math.max(260, calLeft + 80))
+          .sort((a, b) => (b.protein / Math.max(1, b.calories)) - (a.protein / Math.max(1, a.calories)))
+          .slice(0, 3)
+      : [];
 
     el.innerHTML = `
       <div class="date-row">
@@ -609,11 +905,13 @@
           <div class="macro-box">
             <div class="small muted">Calories</div>
             <div class="macro-val">${totals.calories} <span class="small muted">/ ${state.settings.caloriesTarget}</span></div>
+            <div class="macro-target num">${calLeft} kcal left</div>
             <div class="bar-track"><div class="bar-fill bar-cal" style="width:${calPct}%"></div></div>
           </div>
           <div class="macro-box">
             <div class="small muted">Protein (Priority #1)</div>
             <div class="macro-val">${totals.protein}g <span class="small muted">/ ${state.settings.proteinTarget}g</span></div>
+            <div class="macro-target num">${proLeft}g left</div>
             <div class="bar-track"><div class="bar-fill bar-pro" style="width:${proPct}%"></div></div>
           </div>
           <div class="macro-box">
@@ -629,48 +927,78 @@
         </div>
       </div>
 
+      ${gapPicks.length ? `
+        <div class="card card-hero">
+          <div class="card-eyebrow">Close Your Protein Gap (${proLeft}g P • ${calLeft} kcal left)</div>
+          <p class="muted small" style="margin:0 0 8px;">Best high-protein picks that fit your remaining budget:</p>
+          <div class="row-gap" style="flex-wrap:wrap;">
+            ${gapPicks.map((s) => `
+              <button type="button" class="pill-btn" data-quick-staple="${esc(s.id)}" data-force-mult="1">
+                + ${esc(s.name.split('(')[0].trim())} (${s.protein}g P)
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">1-Tap Indian Staples</h3>
-          <span class="small muted">Veg Core + Gradual Egg/Chicken</span>
+          ${hasYesterday ? `<button type="button" class="btn btn-secondary btn-sm" id="copy-yesterday-btn">Copy Yesterday</button>` : `<span class="small muted">Tap to log</span>`}
         </div>
-        <div class="day-pills" style="margin-bottom:10px;">
+        <div class="day-pills" style="margin-bottom:8px;">
           <button type="button" class="day-pill ${(state.stapleFilter || 'all') === 'all' ? 'active' : ''}" data-staple-filter="all">All</button>
           <button type="button" class="day-pill ${state.stapleFilter === 'veg' ? 'active' : ''}" data-staple-filter="veg">Pure Veg</button>
           <button type="button" class="day-pill ${state.stapleFilter === 'nonveg' ? 'active' : ''}" data-staple-filter="nonveg">Eggs &amp; Chicken</button>
         </div>
-        <div class="staple-grid">
-          ${state.staples.filter((s) => {
-            if (state.stapleFilter === 'veg') return !s.tag || s.tag === 'Veg';
-            if (state.stapleFilter === 'nonveg') return s.tag === 'Egg' || s.tag === 'Chicken';
-            return true;
-          }).map((s) => `
-            <button type="button" class="staple-btn" data-quick-staple="${esc(s.id)}">
-              <div class="row-between" style="width:100%;">
-                <span class="staple-name">${esc(s.name)}</span>
-              </div>
-              <span class="staple-meta">${s.protein}g P • ${s.calories} kcal${s.tag && s.tag !== 'Veg' ? ` • ${esc(s.tag)}` : ''}</span>
-            </button>
+        <div class="portion-bar">
+          ${[0.5, 1, 1.5, 2].map((m) => `
+            <button type="button" class="portion-btn ${mult === m ? 'active' : ''}" data-portion-mult="${m}">${m}×</button>
           `).join('')}
+        </div>
+        <div class="staple-grid">
+          ${filteredStaples.map((s) => {
+            const pCal = Math.round(s.calories * mult);
+            const pPro = Math.round(s.protein * mult);
+            const isCustom = String(s.id).startsWith('custom_');
+            return `
+              <div class="staple-card-wrap">
+                <button type="button" class="staple-btn" style="width:100%;" data-quick-staple="${esc(s.id)}">
+                  <span class="staple-name" style="${isCustom ? 'padding-right:22px;' : ''}">${esc(s.name)}</span>
+                  <span class="staple-meta">${pPro}g P • ${pCal} kcal${mult !== 1 ? ` (${mult}×)` : ''}${s.tag && s.tag !== 'Veg' ? ` • ${esc(s.tag)}` : ''}</span>
+                </button>
+                ${isCustom ? `<button type="button" class="staple-del" data-delete-staple="${esc(s.id)}" aria-label="Delete custom staple">✕</button>` : ''}
+              </div>
+            `;
+          }).join('')}
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Full-Day Indian Meal Plans</h3>
-          <span class="small muted">~2,050 kcal • ~135g P</span>
+          <span class="small muted">Tap + Log on any meal</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;">
           ${(DATA.indianMealTemplates || []).map((tpl, idx) => `
-            <details ${idx === 0 ? 'open' : ''}>
+            <details data-acc-key="mealTpl_${idx}" ${uiOpen[`mealTpl_${idx}`] ? 'open' : ''}>
               <summary>
                 <span>${esc(tpl.title)}</span>
                 <span class="badge ${idx === 0 ? 'badge-mint' : 'badge-amber'}">${esc(tpl.badge)}</span>
               </summary>
-              <p class="small muted" style="margin:0 0 8px;">${esc(tpl.summary)}</p>
-              <ul class="bullet-list">
-                ${tpl.meals.map((m) => `<li><strong>${esc(m.slot)}:</strong> ${esc(m.item)} <span class="num" style="color:var(--mint);">(${m.pro}g P, ${m.cal} kcal)</span></li>`).join('')}
-              </ul>
+              <p class="small muted" style="margin:0 0 6px;">${esc(tpl.summary)}</p>
+              <div>
+                ${tpl.meals.map((m, mIdx) => `
+                  <div class="meal-tpl-row">
+                    <div style="flex:1;">
+                      <div class="small" style="font-weight:700;color:var(--text);">${esc(m.slot)}</div>
+                      <div class="small muted">${esc(m.item)}</div>
+                      <div class="small num" style="color:var(--mint);margin-top:2px;">${m.pro}g P • ${m.cal} kcal</div>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" data-log-template="${idx}:${mIdx}">+ Log</button>
+                  </div>
+                `).join('')}
+              </div>
             </details>
           `).join('')}
         </div>
@@ -683,7 +1011,7 @@
         <form id="custom-meal-form" class="form-grid">
           <div class="form-field full">
             <label for="meal-name">Meal Name</label>
-            <input id="meal-name" class="text-input" type="text" placeholder="e.g., Paneer Tikka Bowl or Burrito Bowl" required />
+            <input id="meal-name" class="text-input" type="text" placeholder="e.g., Paneer Tikka + 2 Rotis" required />
           </div>
           <div class="form-field">
             <label for="meal-cal">Calories (kcal)</label>
@@ -712,7 +1040,7 @@
         <div class="card-header">
           <h3 class="card-title">Logged Food (${meals.length})</h3>
         </div>
-        ${meals.length === 0 ? `<p class="muted" style="margin:0;">Nothing logged for ${esc(formatDateNice(date))} yet. Tap a staple above to add it in 1 second.</p>` : `
+        ${meals.length === 0 ? `<p class="muted" style="margin:0;">Nothing logged for ${esc(formatDateNice(date))} yet. Tap any staple or meal plan above.</p>` : `
           <div class="log-list">
             ${meals.map((m) => `
               <div class="log-row">
@@ -730,7 +1058,7 @@
   }
 
   // ---------- SVG Line Chart Builder ----------
-  function renderSparkChart(points, unit, color) {
+  function renderSparkChart(points, unit, color, gradId) {
     if (!points.length) {
       return `<p class="muted small" style="margin:8px 0 0;">Log at least 2 entries to see your trend curve.</p>`;
     }
@@ -754,16 +1082,17 @@
 
     const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
     const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${h - 6} L ${coords[0].x.toFixed(1)} ${h - 6} Z`;
+    const gid = gradId || `grad-${unit}`;
 
     return `
       <svg viewBox="0 0 ${w} ${h}" class="chart-wrap" aria-label="Trend chart">
         <defs>
-          <linearGradient id="grad-${unit}" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${color}" stop-opacity="0.32" />
             <stop offset="100%" stop-color="${color}" stop-opacity="0.0" />
           </linearGradient>
         </defs>
-        ${sorted.length > 1 ? `<path d="${areaPath}" fill="url(#grad-${unit})" />` : ''}
+        ${sorted.length > 1 ? `<path d="${areaPath}" fill="url(#${gid})" />` : ''}
         ${sorted.length > 1 ? `<path d="${linePath}" fill="none" stroke="${color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />` : ''}
         ${coords.map((c, i) => `
           <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${i === coords.length - 1 ? 4.5 : 3}" fill="${color}" />
@@ -783,7 +1112,6 @@
     const firstWaist = state.waists.length > 1 ? [...state.waists].sort((a, b) => a.date.localeCompare(b.date))[0] : null;
     const waistDelta = latestWaist && firstWaist ? (latestWaist.value - firstWaist.value).toFixed(1) : null;
 
-    // Recomp coach advice
     let coachMsg = 'Log morning weight 3–4×/week and waist every 2 weeks. Ignore single-day water fluctuations!';
     if (waistDelta !== null && Number(waistDelta) < 0) {
       coachMsg = `Waist is down ${Math.abs(Number(waistDelta))} in while lifting! Your body recomposition is working — stay right at ${state.settings.caloriesTarget} kcal.`;
@@ -792,6 +1120,13 @@
     } else if (state.weights.length >= 6 && avgW && avgW < 143.0) {
       coachMsg = 'Scale is dropping fairly fast. If energy feels low in evening lifts, add +150 kcal/day (mostly carbs pre-workout).';
     }
+
+    const liftsMap = getLoggedLiftsMap();
+    const liftEntries = Array.from(liftsMap.values());
+    if (liftEntries.length && (!state.selectedProgressLift || !liftsMap.has(state.selectedProgressLift))) {
+      state.selectedProgressLift = liftEntries[0].id;
+    }
+    const activeLift = liftsMap.get(state.selectedProgressLift);
 
     el.innerHTML = `
       <div class="stat-strip">
@@ -816,6 +1151,19 @@
 
       <div class="card">
         <div class="card-header">
+          <h3 class="card-title">Strength Progression (Per Lift)</h3>
+          <span class="small muted">Top set weight</span>
+        </div>
+        ${liftEntries.length === 0 ? `<p class="muted small" style="margin:0;">Save your first weighted workout tonight to unlock per-lift strength charts.</p>` : `
+          <select id="progress-lift-select" aria-label="Select lift to chart">
+            ${liftEntries.map((l) => `<option value="${esc(l.id)}" ${l.id === state.selectedProgressLift ? 'selected' : ''}>${esc(l.name)} (${l.points.length}×)</option>`).join('')}
+          </select>
+          ${renderSparkChart(activeLift ? activeLift.points : [], 'lbs', '#a78bfa', 'grad-lift')}
+        `}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
           <h3 class="card-title">Morning Weight (lbs)</h3>
           <span class="small muted">3–4×/week after bathroom</span>
         </div>
@@ -823,7 +1171,7 @@
           <input id="weight-input" class="text-input" type="number" step="0.1" inputmode="decimal" placeholder="146.0" required style="flex:1;" />
           <button type="submit" class="btn btn-primary" style="width:auto;">Log lbs</button>
         </form>
-        ${renderSparkChart(state.weights, 'lbs', '#10b981')}
+        ${renderSparkChart(state.weights, 'lbs', '#10b981', 'grad-weight')}
       </div>
 
       <div class="card">
@@ -835,7 +1183,7 @@
           <input id="waist-input" class="text-input" type="number" step="0.1" inputmode="decimal" placeholder="32.5" required style="flex:1;" />
           <button type="submit" class="btn btn-primary" style="width:auto;">Log in</button>
         </form>
-        ${renderSparkChart(state.waists, 'in', '#22d3ee')}
+        ${renderSparkChart(state.waists, 'in', '#22d3ee', 'grad-waist')}
       </div>
 
       <div class="card">
@@ -871,6 +1219,7 @@
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Your Daily Targets</h3>
+          <span class="badge badge-mint">v${esc(DATA.appVersion)}</span>
         </div>
         <form id="settings-form" class="form-grid">
           <div class="form-field">
@@ -903,33 +1252,32 @@
         <summary><span>How to Progress (Double Progression)</span><span>▾</span></summary>
         <ul class="bullet-list">
           <li><strong>Weeks 1–2:</strong> Leave 3–4 reps in the tank on every set. Learn form and build the evening habit.</li>
-          <li><strong>Week 3+:</strong> Work 1–2 reps shy of technical failure. Once you hit the top of the rep range on all sets cleanly (e.g., 3 × 10), increase weight by 5 lbs (or 1 machine pin) next session and restart at 8 reps.</li>
+          <li><strong>Week 3+:</strong> Work 1–2 reps shy of technical failure. Once you hit the top of the rep range on all sets cleanly, RecompOS will automatically show a <strong>🔥 +5 lbs ready</strong> badge!</li>
         </ul>
       </details>
 
       <details>
         <summary><span>Plantar Fasciitis Rulebook</span><span>▾</span></summary>
         <ul class="bullet-list">
-          <li>Wear supportive, cushioned sneakers — skip barefoot/minimalist lifting for now.</li>
-          <li>Stick to <strong>stationary bike, rower, or elliptical</strong> for cardio; avoid running and jumping until pain-free for months.</li>
-          <li>If heel/arch pain rises above 2/10 on any lower-body lift, switch to seated machines (leg press, leg curl, leg extension).</li>
+          <li>Log your daily 1–5 Foot Check-In on Today. At <strong>3+/5</strong>, RecompOS auto-skips calf raises and highlights seated leg swaps.</li>
+          <li>Stick to <strong>stationary bike, rower, or elliptical</strong> for cardio; wear supportive cushioned sneakers for every session.</li>
         </ul>
       </details>
 
       <details>
-        <summary><span>Ordering Out & Veg+Egg/Chicken Rules</span><span>▾</span></summary>
+        <summary><span>Indian Ordering-Out &amp; Evening Rules</span><span>▾</span></summary>
         <ul class="bullet-list">
-          <li>Anchor every meal around <strong>30–40g protein</strong> first (chicken breast, egg whites + eggs, whey shake, soya chunks, Greek yogurt, tofu, low-fat paneer).</li>
-          <li>When ordering out: pick tandoori/grilled proteins or double-protein bowls, ask for creamy sauces on the side, and skip liquid calories.</li>
+          <li>Pick tandoori/tikka grills (paneer tikka, tandoori chicken, soya chaap), dal tadka over dal makhani, and phulkas/tandoori roti over butter naan.</li>
           <li>No caffeine after 2–3 PM so evening lifts don’t cut into your 7.5-hour sleep goal.</li>
         </ul>
       </details>
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Backup & Restore Data</h3>
+          <h3 class="card-title">Backup &amp; Restore Data</h3>
+          <span class="small muted">${state.lastBackupDate ? `Last: ${state.lastBackupDate}` : 'No backup yet'}</span>
         </div>
-        <p class="muted small" style="margin:0 0 12px;">All your logs stay private on your iPhone. Export a JSON backup anytime.</p>
+        <p class="muted small" style="margin:0 0 12px;">All logs stay private on your iPhone. Export a quick JSON backup every couple of weeks so you never lose progress if Safari data is cleared.</p>
         <div class="row-gap" style="flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary" id="export-btn" style="flex:1;">Export Backup</button>
           <label class="btn btn-secondary" style="flex:1;cursor:pointer;">
@@ -937,7 +1285,9 @@
             <input type="file" id="import-file" accept="application/json" style="display:none;" />
           </label>
         </div>
-        <button type="button" class="btn btn-danger" id="reset-btn" style="width:100%;margin-top:10px;">Reset All Data</button>
+        <button type="button" class="btn btn-danger" id="reset-btn" style="width:100%;margin-top:10px;">
+          ${confirmResetArmed ? 'Tap Again to Permanently Reset All Data' : 'Reset All Data'}
+        </button>
       </div>
     `;
   }
@@ -951,12 +1301,41 @@
     updateHeader();
   }
 
+  // ---------- Persist <details> Open State Across Re-Renders ----------
+  document.addEventListener(
+    'toggle',
+    (e) => {
+      const det = e.target;
+      if (det && det.tagName === 'DETAILS' && det.dataset.accKey) {
+        uiOpen[det.dataset.accKey] = det.open;
+      }
+    },
+    true
+  );
+
+  // ---------- Wake-Up & Day Rollover Sync ----------
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      const nowToday = todayISO();
+      if (nowToday !== lastKnownToday) {
+        lastKnownToday = nowToday;
+        state.selectedNutritionDate = nowToday;
+        saveState();
+        renderCurrentView();
+      }
+      updateRestTimerUI();
+      updateCardioTimerUI();
+    }
+  });
+
   // ---------- Event Delegation ----------
   document.addEventListener('click', (e) => {
     const target = e.target.closest('button, [data-tab]');
     if (!target) return;
 
-    // Bottom tabs
+    if (target.id !== 'reset-btn' && confirmResetArmed) confirmResetArmed = false;
+    if (target.id !== 'discard-draft-btn' && confirmDiscardArmed) confirmDiscardArmed = false;
+
     if (target.classList.contains('tab-btn') && target.dataset.tab) {
       switchTab(target.dataset.tab);
       return;
@@ -978,6 +1357,14 @@
     }
 
     // Today actions
+    if (target.id === 'graduate-week2-btn') {
+      state.settings.tonightLightMode = false;
+      saveState();
+      renderToday();
+      showToast('Upgraded to full 3-set working volume!');
+      return;
+    }
+
     if (target.dataset.startWorkout) {
       state.selectedWorkoutId = target.dataset.startWorkout;
       saveState();
@@ -999,7 +1386,7 @@
       state.footByDate[today] = Number(target.dataset.footScore);
       saveState();
       renderToday();
-      showToast(`Foot comfort logged: ${target.dataset.footScore}/5`);
+      showToast(Number(target.dataset.footScore) >= 3 ? 'Foot-Safe Protection Mode ON' : `Foot comfort logged: ${target.dataset.footScore}/5`);
       return;
     }
 
@@ -1024,12 +1411,39 @@
       const draft = getDraftForWorkout(workout);
       const idx = target.dataset.toggleWarmup;
       draft.warmupDone[idx] = !draft.warmupDone[idx];
+      uiOpen.warmup = true; // Keep accordion open!
       saveState();
       renderWorkout();
       return;
     }
 
+    if (target.dataset.swapEx) {
+      const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
+      const draft = getDraftForWorkout(workout);
+      const baseId = target.dataset.swapEx;
+      draft.swaps[baseId] = !draft.swaps[baseId];
+      saveState();
+      renderWorkout();
+      showToast(draft.swaps[baseId] ? 'Swapped to alternative equipment' : 'Switched back to primary lift');
+      return;
+    }
+
+    if (target.dataset.footOverride) {
+      const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
+      const draft = getDraftForWorkout(workout);
+      draft.footOverride[target.dataset.footOverride] = true;
+      saveState();
+      renderWorkout();
+      return;
+    }
+
+    if (target.dataset.holdTimer) {
+      startRestTimer(Number(target.dataset.holdTimer), 'HOLD TIMER');
+      return;
+    }
+
     if (target.dataset.toggleSet) {
+      unlockAudio();
       const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
       const draft = getDraftForWorkout(workout);
       const exId = target.dataset.toggleSet;
@@ -1039,7 +1453,7 @@
       saveState();
       renderWorkout();
       if (setObj.done) {
-        startRestTimer(Number(target.dataset.rest) || 90);
+        startRestTimer(Number(target.dataset.rest) || 90, 'REST TIMER');
       }
       return;
     }
@@ -1055,8 +1469,32 @@
       return;
     }
 
+    if (target.dataset.removeSet) {
+      const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
+      const draft = getDraftForWorkout(workout);
+      const arr = draft.exercises[target.dataset.removeSet];
+      if (arr && arr.length > 1) {
+        arr.pop();
+        saveState();
+        renderWorkout();
+      }
+      return;
+    }
+
     if (target.dataset.manualRest) {
-      startRestTimer(Number(target.dataset.manualRest));
+      startRestTimer(Number(target.dataset.manualRest), 'REST TIMER');
+      return;
+    }
+
+    if (target.id === 'cardio-timer-toggle') {
+      const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
+      toggleCardioTimer(workout);
+      return;
+    }
+
+    if (target.id === 'cardio-timer-reset') {
+      const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
+      resetCardioTimer(workout);
       return;
     }
 
@@ -1069,10 +1507,26 @@
       return;
     }
 
+    if (target.id === 'discard-draft-btn') {
+      if (!confirmDiscardArmed) {
+        confirmDiscardArmed = true;
+        renderWorkout();
+        return;
+      }
+      confirmDiscardArmed = false;
+      delete state.draftWorkouts[state.selectedWorkoutId];
+      stopRestTimer();
+      saveState();
+      renderWorkout();
+      showToast('Draft cleared');
+      return;
+    }
+
     if (target.id === 'finish-workout-btn') {
       const workout = DATA.workouts.find((w) => w.id === state.selectedWorkoutId);
       const draft = getDraftForWorkout(workout);
-      const completedCount = workout.exercises.reduce(
+      const resolvedList = workout.exercises.map((baseEx) => resolveExercise(baseEx, draft));
+      const completedCount = resolvedList.reduce(
         (acc, ex) => acc + (draft.exercises[ex.id] || []).filter((s) => s.done).length,
         0
       );
@@ -1086,7 +1540,7 @@
         workoutId: workout.id,
         title: workout.title,
         cardioDone: !!draft.cardioDone,
-        exercises: workout.exercises.map((ex) => ({
+        exercises: resolvedList.map((ex) => ({
           id: ex.id,
           name: ex.name,
           sets: (draft.exercises[ex.id] || []).map((s) => ({ ...s }))
@@ -1109,6 +1563,13 @@
       return;
     }
 
+    if (target.dataset.portionMult) {
+      state.portionMult = Number(target.dataset.portionMult);
+      saveState();
+      renderNutrition();
+      return;
+    }
+
     if (target.dataset.shiftDate) {
       state.selectedNutritionDate = shiftISO(state.selectedNutritionDate, Number(target.dataset.shiftDate));
       saveState();
@@ -1116,22 +1577,75 @@
       return;
     }
 
+    if (target.id === 'copy-yesterday-btn') {
+      const d = state.selectedNutritionDate || todayISO();
+      const prev = shiftISO(d, -1);
+      const prevMeals = state.mealsByDate[prev] || [];
+      if (!prevMeals.length) return;
+      state.mealsByDate[d] = state.mealsByDate[d] || [];
+      prevMeals.forEach((m, i) => {
+        state.mealsByDate[d].push({
+          ...m,
+          id: `meal_${Date.now()}_${i}`
+        });
+      });
+      saveState();
+      renderNutrition();
+      showToast(`Copied ${prevMeals.length} meals from yesterday!`);
+      return;
+    }
+
+    if (target.dataset.deleteStaple) {
+      state.staples = state.staples.filter((s) => s.id !== target.dataset.deleteStaple);
+      saveState();
+      renderNutrition();
+      showToast('Custom staple removed');
+      return;
+    }
+
     if (target.dataset.quickStaple) {
       const staple = state.staples.find((s) => s.id === target.dataset.quickStaple);
       if (!staple) return;
+      const mult = target.dataset.forceMult ? Number(target.dataset.forceMult) : (state.portionMult || 1);
+      const d = state.selectedNutritionDate || todayISO();
+      state.mealsByDate[d] = state.mealsByDate[d] || [];
+      const cal = Math.round(staple.calories * mult);
+      const pro = Math.round(staple.protein * mult);
+      const carbs = Math.round((staple.carbs || 0) * mult);
+      const fats = Math.round((staple.fats || 0) * mult);
+      const label = mult === 1 ? staple.name : `${staple.name} (${mult}×)`;
+      state.mealsByDate[d].unshift({
+        id: `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: label,
+        calories: cal,
+        protein: pro,
+        carbs,
+        fats
+      });
+      saveState();
+      renderNutrition();
+      showToast(`+${pro}g P • ${label}`);
+      return;
+    }
+
+    if (target.dataset.logTemplate) {
+      const [tplIdx, mealIdx] = target.dataset.logTemplate.split(':').map(Number);
+      const tpl = (DATA.indianMealTemplates || [])[tplIdx];
+      const meal = tpl && tpl.meals[mealIdx];
+      if (!meal) return;
       const d = state.selectedNutritionDate || todayISO();
       state.mealsByDate[d] = state.mealsByDate[d] || [];
       state.mealsByDate[d].unshift({
         id: `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: staple.name,
-        calories: staple.calories,
-        protein: staple.protein,
-        carbs: staple.carbs || 0,
-        fats: staple.fats || 0
+        name: meal.name || meal.slot,
+        calories: meal.cal,
+        protein: meal.pro,
+        carbs: meal.carbs || 0,
+        fats: meal.fats || 0
       });
       saveState();
       renderNutrition();
-      showToast(`+${staple.protein}g P • ${staple.name}`);
+      showToast(`Logged ${meal.slot} (+${meal.pro}g P)`);
       return;
     }
 
@@ -1159,7 +1673,8 @@
         calories: cal,
         protein: pro || 0,
         carbs: carb,
-        fats: fat
+        fats: fat,
+        tag: 'Veg'
       });
       saveState();
       renderNutrition();
@@ -1167,7 +1682,6 @@
       return;
     }
 
-    // Progress delete session
     if (target.dataset.deleteSession) {
       state.workoutHistory = state.workoutHistory.filter((s) => s.id !== target.dataset.deleteSession);
       saveState();
@@ -1176,8 +1690,9 @@
       return;
     }
 
-    // Export & Reset
     if (target.id === 'export-btn') {
+      state.lastBackupDate = todayISO();
+      saveState();
       const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1185,22 +1700,27 @@
       a.download = `recompos-backup-${todayISO()}.json`;
       a.click();
       URL.revokeObjectURL(url);
+      renderPlan();
       showToast('Backup exported!');
       return;
     }
 
     if (target.id === 'reset-btn') {
-      if (confirm('Reset all RecompOS workout, macro, and progress logs?')) {
-        state = createDefaultState();
-        saveState();
-        renderCurrentView();
-        showToast('All data reset');
+      if (!confirmResetArmed) {
+        confirmResetArmed = true;
+        renderPlan();
+        return;
       }
+      confirmResetArmed = false;
+      state = createDefaultState();
+      saveState();
+      renderCurrentView();
+      showToast('All data reset');
       return;
     }
   });
 
-  // Live input updates for workout sets (no full re-render so keyboard stays open!)
+  // Live input updates for workout sets (preserves iOS keyboard focus)
   document.addEventListener('input', (e) => {
     const inp = e.target;
     if (inp.classList.contains('set-input') && inp.dataset.exId) {
@@ -1215,7 +1735,36 @@
     }
   });
 
-  // Forms submission
+  // Select changes & Backup file import
+  document.addEventListener('change', (e) => {
+    if (e.target.id === 'progress-lift-select') {
+      state.selectedProgressLift = e.target.value;
+      saveState();
+      renderProgress();
+      return;
+    }
+
+    if (e.target.id === 'import-file' && e.target.files?.[0]) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
+            throw new Error('Invalid backup file');
+          }
+          state = { ...createDefaultState(), ...parsed, selectedNutritionDate: todayISO() };
+          saveState();
+          renderCurrentView();
+          showToast('Backup restored!');
+        } catch {
+          showToast('Could not read backup file');
+        }
+      };
+      reader.readAsText(e.target.files[0]);
+    }
+  });
+
+  // Form submissions
   document.addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target;
@@ -1279,28 +1828,6 @@
       renderCurrentView();
       showToast('Targets updated!');
       return;
-    }
-  });
-
-  // Backup file import
-  document.addEventListener('change', (e) => {
-    if (e.target.id === 'import-file' && e.target.files?.[0]) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const parsed = JSON.parse(reader.result);
-          if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
-            throw new Error('Invalid backup file');
-          }
-          state = { ...createDefaultState(), ...parsed };
-          saveState();
-          renderCurrentView();
-          showToast('Backup restored!');
-        } catch {
-          showToast('Could not read backup file');
-        }
-      };
-      reader.readAsText(e.target.files[0]);
     }
   });
 
