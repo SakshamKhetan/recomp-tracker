@@ -1238,3 +1238,38 @@ details[open] summary {
   background: var(--amber-glow);
   border-color: rgba(245, 158, 11, 0.4);
 }
+
+/* v5 Additions: Travel Mode & Apple Calendar Sync */
+.travel-hero {
+  background: linear-gradient(145deg, #161b2e 0%, #1c1934 65%, #12212c 100%);
+  border: 1px solid rgba(167, 139, 250, 0.42);
+}
+
+.slot-banner {
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.32);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.event-chip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.event-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}

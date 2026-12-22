@@ -88,6 +88,15 @@
       selectedProgressLift: '',
       lastBackupDate: null,
       exerciseNotes: {},
+      calendar: {
+        tripsUrl: '',
+        scheduleUrl: '',
+        manualTrips: [],
+        syncedData: null,
+        lastSyncMs: 0,
+        lastError: '',
+        travelOverrideDate: null
+      },
       draftWorkouts: {},
       workoutHistory: [],
       mealsByDate: {},
@@ -120,6 +129,7 @@
         portionMult: parsed.portionMult || 1,
         exerciseNotes: parsed.exerciseNotes || {},
         waterByDate: parsed.waterByDate || {},
+        calendar: { ...base.calendar, ...(parsed.calendar || {}) },
         settings: { ...base.settings, ...(parsed.settings || {}) },
         staples: mergedStaples
       };
@@ -506,6 +516,131 @@
     }, 0);
   }
 
+  // ---------- Calendar Sync & Travel Mode Helpers ----------
+  function getActiveTripForDate(iso) {
+    const cal = state.calendar || {};
+    // Check manual trips first
+    for (const t of cal.manualTrips || []) {
+      if (iso >= t.startDate && iso <= t.endDate) {
+        return {
+          title: t.title || 'Trip',
+          startDate: t.startDate,
+          endDate: t.endDate,
+          returnDate: shiftISO(t.endDate, 1),
+          source: 'manual'
+        };
+      }
+    }
+    // Check synced calendar active/upcoming trips
+    const synced = cal.syncedData;
+    if (synced) {
+      if (synced.activeTrip && iso >= synced.activeTrip.startDate && iso <= synced.activeTrip.endDate) {
+        return { ...synced.activeTrip, source: 'calendar' };
+      }
+      for (const t of synced.upcomingTrips || []) {
+        if (iso >= t.startDate && iso <= t.endDate) {
+          return { ...t, source: 'calendar' };
+        }
+      }
+    }
+    return null;
+  }
+
+  function isTravelModeActiveToday() {
+    const today = todayISO();
+    if (state.calendar?.travelOverrideDate === today) return false;
+    return !!getActiveTripForDate(today);
+  }
+
+  let calendarSyncInFlight = false;
+  async function syncAppleCalendar(manualTrigger = false) {
+    const cal = state.calendar;
+    if (!cal || (!cal.tripsUrl && !cal.scheduleUrl)) return;
+    if (calendarSyncInFlight) return;
+    if (!manualTrigger && cal.lastSyncMs && Date.now() - cal.lastSyncMs < 15 * 60 * 1000) return;
+
+    calendarSyncInFlight = true;
+    try {
+      const params = new URLSearchParams({
+        today: todayISO(),
+        tzOffset: String(new Date().getTimezoneOffset())
+      });
+      if (cal.tripsUrl) params.set('tripsUrl', cal.tripsUrl);
+      if (cal.scheduleUrl) params.set('scheduleUrl', cal.scheduleUrl);
+
+      const res = await fetch(`./api/calendar?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Sync failed');
+
+      cal.syncedData = data;
+      cal.lastSyncMs = Date.now();
+      cal.lastError = '';
+      saveState();
+      if (manualTrigger) {
+        const msg = data.activeTrip
+          ? `Synced! Travel Mode active (${data.activeTrip.title})`
+          : data.suggestedSlot
+            ? `Synced! Free gym slot: ${data.suggestedSlot.label}`
+            : 'Calendar synced!';
+        showToast(msg);
+      }
+      renderCurrentView();
+    } catch (err) {
+      cal.lastError = err.message || 'Could not reach calendar feed';
+      saveState();
+      if (manualTrigger) showToast(`Sync error: ${cal.lastError}`);
+      if (state.activeTab === 'plan') renderPlan();
+    } finally {
+      calendarSyncInFlight = false;
+    }
+  }
+
+  function exportWorkoutToAppleCalendar(workout) {
+    const today = todayISO();
+    const slot = state.calendar?.syncedData?.todayIso === today
+      ? state.calendar.syncedData.suggestedSlot
+      : null;
+    const startMin = slot ? slot.startMin : 18 * 60 + 30; // Default 6:30 PM
+    const endMin = slot ? slot.endMin : startMin + 70;
+
+    const toIcsLocal = (iso, mins) => {
+      const clean = iso.replace(/-/g, '');
+      const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+      const mm = String(mins % 60).padStart(2, '0');
+      return `${clean}T${hh}${mm}00`;
+    };
+
+    const descLines = [
+      `${workout.subtitle}`,
+      ...workout.exercises.map((ex, i) => `${i + 1}. ${ex.name} (${ex.sets}x${ex.repRange})`),
+      workout.cardioFinisher ? `Finisher: ${workout.cardioFinisher.name} (${workout.cardioFinisher.durationMin} min)` : ''
+    ].filter(Boolean).join('\\n');
+
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//RecompOS//Workout Scheduler//EN',
+      'BEGIN:VEVENT',
+      `UID:recompos-${workout.id}-${today}@recompos`,
+      `DTSTAMP:${toIcsLocal(today, startMin)}`,
+      `DTSTART:${toIcsLocal(today, startMin)}`,
+      `DTEND:${toIcsLocal(today, endMin)}`,
+      `SUMMARY:RecompOS: ${workout.title}`,
+      `DESCRIPTION:${descLines}`,
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `recompos-${workout.id}-${today}.ics`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Calendar invite downloaded — tap to add in Apple Calendar!');
+  }
+
   // ---------- Header & Tabs ----------
   function updateHeader() {
     const titles = {
@@ -541,6 +676,8 @@
   function renderToday() {
     const el = document.getElementById('view-today');
     const today = todayISO();
+    const activeTrip = getActiveTripForDate(today);
+    const inTravelMode = isTravelModeActiveToday();
     const inProgress = getInProgressWorkoutInfo();
     const nextW = inProgress ? inProgress.workout : getNextRecommendedWorkout();
     const macros = getDayMacros(today);
@@ -556,10 +693,84 @@
     const week = getCurrentWeek();
     const workedOutToday = state.workoutHistory.some((w) => w.date === today);
 
+    const syncedToday = state.calendar?.syncedData?.todayIso === today ? state.calendar.syncedData : null;
+    const suggestedSlot = syncedToday?.suggestedSlot || null;
+    const todayEvents = syncedToday?.todayEvents || [];
+    const upcomingTrip = (state.calendar?.manualTrips || [])
+      .concat(state.calendar?.syncedData?.upcomingTrips || [])
+      .filter((t) => t.startDate > today)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate))[0] || null;
+
     const weekDays = getCurrentWeekDates();
     const liftDatesSet = new Set(state.workoutHistory.map((w) => w.date));
 
+    if (inTravelMode && activeTrip) {
+      el.innerHTML = `
+        <div class="card travel-hero">
+          <div class="card-eyebrow" style="color:var(--violet);">✈️ Travel Mode Active (${activeTrip.source === 'calendar' ? 'Apple Calendar Sync' : 'Scheduled Trip'})</div>
+          <h2 style="margin:0;font-size:20px;font-weight:750;">${esc(activeTrip.title)}</h2>
+          <p class="muted" style="margin:6px 0 12px;">
+            Workouts and strict macro targets are paused while you're away (${activeTrip.startDate} → ${activeTrip.endDate}).<br/>
+            Your split resumes automatically on <strong>${esc(formatDateNice(activeTrip.returnDate))} (${activeTrip.returnDate})</strong> right where you left off with <strong>${esc(nextW.shortName)}</strong>!
+          </p>
+          <ul class="bullet-list" style="margin-bottom:14px;">
+            <li><strong>Zero-guilt eating:</strong> Aim for a protein anchor when available and enjoy your trip.</li>
+            <li><strong>Foot care:</strong> Wear supportive shoes if walking/exploring a lot for your plantar fasciitis.</li>
+            <li><strong>Optional movement:</strong> 5–10 min hotel stretching or walks are plenty.</li>
+          </ul>
+          <div class="row-gap">
+            <button type="button" class="btn btn-secondary btn-sm" id="override-travel-btn" style="flex:1;">Log Workout / Food Today Anyway</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-goto-tab="plan">Calendar Settings</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Hydration Meter</h3>
+            <span class="badge badge-mint num">${(waterMl / 1000).toFixed(2)} / ${(waterTarget / 1000).toFixed(1)} L</span>
+          </div>
+          <div class="bar-track" style="margin-top:0;"><div class="bar-fill bar-pro" style="width:${waterPct}%"></div></div>
+          <div class="water-card-row">
+            <button type="button" class="btn btn-secondary btn-sm" data-add-water="-250">−250ml</button>
+            <div class="row-gap">
+              <button type="button" class="btn btn-secondary btn-sm" data-add-water="250">+250ml</button>
+              <button type="button" class="btn btn-primary btn-sm" data-add-water="500" style="width:auto;">+500ml</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Foot Check-In (Travel Walking)</h3>
+            <span class="badge ${footScore >= 3 ? 'badge-rose' : 'badge-mint'}">${footScore ? `${footScore}/5` : 'Tap to log'}</span>
+          </div>
+          <div class="foot-scale">
+            ${[1, 2, 3, 4, 5].map((n) => `
+              <button type="button" class="foot-btn ${n >= 3 ? 'warn' : ''} ${footScore === n ? 'active' : ''}" data-foot-score="${n}">${n}</button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     el.innerHTML = `
+      ${activeTrip && state.calendar?.travelOverrideDate === today ? `
+        <div class="info-banner row-between">
+          <span>Travel Mode paused for today (${esc(activeTrip.title)}).</span>
+          <button type="button" class="pill-btn" id="resume-travel-btn">Re-enable</button>
+        </div>
+      ` : ''}
+
+      ${upcomingTrip ? `
+        <div class="card" style="padding:11px 14px;border-color:rgba(167,139,250,0.3);">
+          <div class="row-between">
+            <span class="small"><strong>Upcoming Trip:</strong> ${esc(upcomingTrip.title)} (${upcomingTrip.startDate} → ${upcomingTrip.endDate})</span>
+            <span class="badge badge-violet">Auto-Pause</span>
+          </div>
+        </div>
+      ` : ''}
+
       ${week >= 2 && state.settings.tonightLightMode ? `
         <div class="info-banner">
           <strong>Week ${week} Graduation Ready!</strong><br/>
@@ -572,16 +783,46 @@
         <div class="card-eyebrow">
           ${inProgress ? `In Progress • ${inProgress.doneSets}/${inProgress.totalSets} sets done` : (workedOutToday ? 'Session Logged Today ✓' : (week === 1 ? 'Start Tonight • Light Technique Phase' : 'Up Next In Your Split'))}
         </div>
-        <div class="row-between" style="align-items:flex-start;margin-bottom:12px;">
+        <div class="row-between" style="align-items:flex-start;margin-bottom:10px;">
           <div>
             <h2 style="margin:0;font-size:19px;font-weight:750;">${esc(nextW.title)}</h2>
             <p class="muted" style="margin:4px 0 0;">${esc(nextW.subtitle)} • ${esc(nextW.duration)}</p>
           </div>
           <span class="badge badge-mint">${state.settings.tonightLightMode ? '2-Set Ramp' : '3 Sets'}</span>
         </div>
+
+        ${suggestedSlot ? `
+          <div class="slot-banner" style="margin-bottom:10px;">
+            <div>
+              <div class="small" style="color:var(--cyan);font-weight:700;">BEST FREE SLOT (${esc(suggestedSlot.windowLabel)})</div>
+              <div style="font-size:14px;font-weight:750;">${esc(suggestedSlot.label)}</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="export-ics-btn">📅 Add</button>
+          </div>
+        ` : `
+          <div style="margin-bottom:10px;display:flex;justify-content:flex-end;">
+            <button type="button" class="btn btn-secondary btn-sm" id="export-ics-btn">📅 Add to Apple Calendar</button>
+          </div>
+        `}
+
         <button type="button" class="btn btn-primary" data-start-workout="${nextW.id}">
           ${inProgress ? `Resume Workout (${inProgress.doneSets}/${inProgress.totalSets}) →` : (workedOutToday ? 'Open Next Workout →' : 'Start Workout Now →')}
         </button>
+
+        ${todayEvents.length ? `
+          <details style="margin-top:10px;background:rgba(0,0,0,0.22);">
+            <summary><span>Today's Calendar Events (${todayEvents.length})</span><span>▾</span></summary>
+            <div class="event-chip-list">
+              ${todayEvents.map((ev) => `
+                <div class="event-chip">
+                  <span>${esc(ev.title)}</span>
+                  <span class="small muted num">${esc(ev.startLabel)}–${esc(ev.endLabel)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        ` : ''}
+
         <details data-acc-key="todayLineup" ${uiOpen.todayLineup ? 'open' : ''} style="margin-top:10px;background:rgba(0,0,0,0.22);">
           <summary><span>Preview Tonight's ${nextW.exercises.length} Exercises</span><span>▾</span></summary>
           <ul class="bullet-list">
@@ -731,8 +972,16 @@
     const isLowerOrCardio = workout.id.startsWith('lower') || workout.id === 'stamina-day';
     const cardioRem = getCardioRemainingSec(workout);
     const cardioRunningThis = cardioTimer.running && cardioTimer.workoutId === workout.id;
+    const travelTrip = isTravelModeActiveToday() ? getActiveTripForDate(todayISO()) : null;
 
     el.innerHTML = `
+      ${travelTrip ? `
+        <div class="card travel-hero" style="padding:12px 14px;">
+          <div class="small" style="color:var(--violet);font-weight:700;">✈️ TRAVEL MODE — ${esc(travelTrip.title)}</div>
+          <p class="small muted" style="margin:4px 0 0;">Workouts are paused until ${esc(travelTrip.returnDate)}. Feel free to log a hotel session below if you want!</p>
+        </div>
+      ` : ''}
+
       <div class="day-pills">
         ${DATA.workouts.map((w) => `
           <button type="button" class="day-pill ${w.id === workout.id ? 'active' : ''}" data-select-workout="${w.id}">
@@ -971,7 +1220,16 @@
           .slice(0, 3)
       : [];
 
+    const activeTripOnDate = getActiveTripForDate(date);
+
     el.innerHTML = `
+      ${activeTripOnDate && state.calendar?.travelOverrideDate !== date ? `
+        <div class="card travel-hero" style="padding:12px 14px;">
+          <div class="small" style="color:var(--violet);font-weight:700;">✈️ TRAVEL MODE — ${esc(activeTripOnDate.title)}</div>
+          <p class="small muted" style="margin:4px 0 0;">Strict macro targets are paused while traveling. Log casually below if you want, or just aim for protein at meals.</p>
+        </div>
+      ` : ''}
+
       <div class="date-row">
         <button type="button" class="icon-btn" data-shift-date="-1" aria-label="Previous day">‹</button>
         <span class="date-label">${esc(formatDateNice(date))} <span class="small muted">(${date})</span></span>
@@ -1355,7 +1613,84 @@
   // ---------- Render: PLAN & SETTINGS ----------
   function renderPlan() {
     const el = document.getElementById('view-plan');
+    const cal = state.calendar || {};
+    const manualTrips = cal.manualTrips || [];
+    const syncedTrips = cal.syncedData
+      ? [cal.syncedData.activeTrip, ...(cal.syncedData.upcomingTrips || [])].filter(Boolean)
+      : [];
+
     el.innerHTML = `
+      <div class="card card-hero">
+        <div class="card-header">
+          <h3 class="card-title">Apple Calendar &amp; Travel Sync</h3>
+          <span class="badge badge-violet">${cal.tripsUrl || cal.scheduleUrl ? 'Connected' : 'Optional'}</span>
+        </div>
+        <p class="muted small" style="margin:0 0 10px;">
+          Automatically pauses workouts &amp; strict macros during trips and finds your best free evening gym slot around meetings.
+        </p>
+        <details style="margin-bottom:10px;">
+          <summary><span>How to get your iCloud Calendar link (30 sec)</span><span>▾</span></summary>
+          <ol class="bullet-list" style="padding-left:18px;">
+            <li>Open Apple <strong>Calendar</strong> on iPhone → tap <strong>Calendars</strong> (bottom).</li>
+            <li>Create a calendar named <strong>Trips</strong> (or tap <strong>ⓘ</strong> next to an existing calendar).</li>
+            <li>Toggle <strong>Public Calendar</strong> ON → tap <strong>Share Link → Copy</strong> and paste below.</li>
+          </ol>
+        </details>
+        <form id="calendar-sync-form" class="form-grid">
+          <div class="form-field full">
+            <label for="cal-trips-url">Trips Calendar Link (iCloud / Google webcal or https)</label>
+            <input id="cal-trips-url" class="text-input" type="url" placeholder="webcal://p123-caldav.icloud.com/published/2/..." value="${esc(cal.tripsUrl || '')}" />
+          </div>
+          <div class="form-field full">
+            <label for="cal-sched-url">Main Schedule Link (optional — finds free 75m gym slot)</label>
+            <input id="cal-sched-url" class="text-input" type="url" placeholder="webcal://... (optional)" value="${esc(cal.scheduleUrl || '')}" />
+          </div>
+          <div class="form-field full row-gap">
+            <button type="submit" class="btn btn-primary" style="flex:1;">Save &amp; Sync Calendar</button>
+            ${(cal.tripsUrl || cal.scheduleUrl) ? `<button type="button" class="btn btn-secondary" id="manual-sync-cal-btn">Sync Now</button>` : ''}
+          </div>
+        </form>
+        ${cal.lastError ? `<p class="small" style="color:var(--rose);margin:8px 0 0;">Last sync note: ${esc(cal.lastError)}</p>` : ''}
+        ${cal.syncedData ? `<p class="small muted" style="margin:8px 0 0;">Last synced: ${new Date(cal.lastSyncMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} • ${syncedTrips.length} synced trip(s)</p>` : ''}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Manual Trip / Pause Dates (Offline)</h3>
+          <span class="small muted">${manualTrips.length} saved</span>
+        </div>
+        <form id="manual-trip-form" class="form-grid">
+          <div class="form-field full">
+            <label for="trip-title">Trip Name</label>
+            <input id="trip-title" class="text-input" type="text" placeholder="e.g., Holiday Trip" required />
+          </div>
+          <div class="form-field">
+            <label for="trip-start">Start Date</label>
+            <input id="trip-start" class="text-input" type="date" value="${todayISO()}" required />
+          </div>
+          <div class="form-field">
+            <label for="trip-end">Last Day Away</label>
+            <input id="trip-end" class="text-input" type="date" value="${shiftISO(todayISO(), 4)}" required />
+          </div>
+          <div class="form-field full">
+            <button type="submit" class="btn btn-secondary" style="width:100%;">+ Add Trip Pause</button>
+          </div>
+        </form>
+        ${manualTrips.length ? `
+          <div class="log-list" style="margin-top:10px;">
+            ${manualTrips.map((t) => `
+              <div class="log-row">
+                <div>
+                  <div class="log-name">✈️ ${esc(t.title)}</div>
+                  <div class="log-sub">${t.startDate} → ${t.endDate} (resumes ${shiftISO(t.endDate, 1)})</div>
+                </div>
+                <button type="button" class="icon-btn" data-delete-trip="${esc(t.id)}" aria-label="Remove trip">✕</button>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Your Daily Targets</h3>
@@ -1478,6 +1813,7 @@
       }
       updateRestTimerUI();
       updateCardioTimerUI();
+      syncAppleCalendar(false);
     }
   });
 
@@ -1509,6 +1845,41 @@
     }
 
     // Today actions
+    if (target.id === 'override-travel-btn') {
+      state.calendar.travelOverrideDate = todayISO();
+      saveState();
+      renderCurrentView();
+      showToast('Travel Mode paused for today');
+      return;
+    }
+
+    if (target.id === 'resume-travel-btn') {
+      state.calendar.travelOverrideDate = null;
+      saveState();
+      renderCurrentView();
+      showToast('Travel Mode re-enabled');
+      return;
+    }
+
+    if (target.id === 'export-ics-btn') {
+      const inProg = getInProgressWorkoutInfo();
+      exportWorkoutToAppleCalendar(inProg ? inProg.workout : getNextRecommendedWorkout());
+      return;
+    }
+
+    if (target.id === 'manual-sync-cal-btn') {
+      syncAppleCalendar(true);
+      return;
+    }
+
+    if (target.dataset.deleteTrip) {
+      state.calendar.manualTrips = (state.calendar.manualTrips || []).filter((t) => t.id !== target.dataset.deleteTrip);
+      saveState();
+      renderPlan();
+      showToast('Trip removed');
+      return;
+    }
+
     if (target.id === 'graduate-week2-btn') {
       state.settings.tonightLightMode = false;
       saveState();
@@ -2048,6 +2419,45 @@
       return;
     }
 
+    if (form.id === 'calendar-sync-form') {
+      state.calendar.tripsUrl = document.getElementById('cal-trips-url').value.trim();
+      state.calendar.scheduleUrl = document.getElementById('cal-sched-url').value.trim();
+      state.calendar.lastError = '';
+      if (!state.calendar.tripsUrl && !state.calendar.scheduleUrl) {
+        state.calendar.syncedData = null;
+        state.calendar.lastSyncMs = 0;
+        saveState();
+        renderPlan();
+        showToast('Calendar links cleared');
+        return;
+      }
+      saveState();
+      syncAppleCalendar(true);
+      return;
+    }
+
+    if (form.id === 'manual-trip-form') {
+      const title = document.getElementById('trip-title').value.trim() || 'Trip';
+      const startDate = document.getElementById('trip-start').value;
+      const endDate = document.getElementById('trip-end').value;
+      if (!startDate || !endDate || endDate < startDate) {
+        showToast('Check start and end dates');
+        return;
+      }
+      state.calendar.manualTrips = state.calendar.manualTrips || [];
+      state.calendar.manualTrips.push({
+        id: `trip_${Date.now()}`,
+        title,
+        startDate,
+        endDate
+      });
+      state.calendar.manualTrips.sort((a, b) => a.startDate.localeCompare(b.startDate));
+      saveState();
+      renderPlan();
+      showToast(`Added trip: ${title}`);
+      return;
+    }
+
     if (form.id === 'settings-form') {
       state.settings.caloriesTarget = Number(document.getElementById('set-cal').value) || 2050;
       state.settings.proteinTarget = Number(document.getElementById('set-pro').value) || 135;
@@ -2070,4 +2480,5 @@
 
   // Initial Boot
   switchTab(state.activeTab || 'today');
+  syncAppleCalendar(false);
 })();

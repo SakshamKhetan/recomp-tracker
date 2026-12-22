@@ -1,4 +1,4 @@
-const CACHE_NAME = 'recompos-v4';
+const CACHE_NAME = 'recompos-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -29,6 +29,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  // Always bypass cache for live API calls (e.g., /api/calendar)
+  if (url.pathname.startsWith('/api/')) return;
+
   event.respondWith(
     fetch(event.request)
       .then((response) => {
