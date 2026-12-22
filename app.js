@@ -84,6 +84,8 @@
     sourceLabel: ''
   };
 
+  const AI_DAILY_LIMITS = { food: 15, form: 15, maxAutoLoopChecks: 4 };
+
   const formCoach = {
     open: false,
     exercise: null,
@@ -91,6 +93,7 @@
     stream: null,
     analyzing: false,
     autoLoop: false,
+    autoChecksLeft: 0,
     autoTimer: null,
     voiceEnabled: true,
     error: '',
@@ -112,6 +115,7 @@
       lastBackupDate: null,
       exerciseNotes: {},
       ai: { geminiApiKey: '' },
+      aiUsageByDate: {},
       calendar: {
         tripsUrl: '',
         scheduleUrl: '',
@@ -154,6 +158,7 @@
         exerciseNotes: parsed.exerciseNotes || {},
         waterByDate: parsed.waterByDate || {},
         ai: { ...base.ai, ...(parsed.ai || {}) },
+        aiUsageByDate: parsed.aiUsageByDate || {},
         calendar: { ...base.calendar, ...(parsed.calendar || {}) },
         settings: { ...base.settings, ...(parsed.settings || {}) },
         staples: mergedStaples
@@ -666,6 +671,20 @@
     showToast('Calendar invite downloaded — tap to add in Apple Calendar!');
   }
 
+  // ---------- AI Daily Budget Guardrails ----------
+  function getTodayAiUsage() {
+    const d = todayISO();
+    state.aiUsageByDate = state.aiUsageByDate || {};
+    state.aiUsageByDate[d] = state.aiUsageByDate[d] || { food: 0, form: 0 };
+    return state.aiUsageByDate[d];
+  }
+
+  function recordAiCall(kind) {
+    const usage = getTodayAiUsage();
+    usage[kind] = (usage[kind] || 0) + 1;
+    saveState();
+  }
+
   // ---------- AI Smart Food & Photo/Label Scanner + Live Camera Form Coach ----------
   function compressImageFile(file, maxDim = 1024, quality = 0.78) {
     return new Promise((resolve, reject) => {
@@ -774,13 +793,31 @@
   }
 
   async function runAiFoodEstimate({ text = '', file = null }) {
+    const usage = getTodayAiUsage();
+    if (usage.food >= AI_DAILY_LIMITS.food) {
+      if (!file && text) {
+        const offline = estimateFoodOffline(text);
+        if (offline) {
+          aiFoodState.result = offline;
+          aiFoodState.sourceLabel = 'Offline Limit Fallback';
+          aiFoodState.error = `Daily Gemini food limit reached (${AI_DAILY_LIMITS.food}/day) — used free offline lookup.`;
+          renderNutrition();
+          applyEstimateToCustomForm(offline);
+          return;
+        }
+      }
+      aiFoodState.error = `Strict daily limit reached (${AI_DAILY_LIMITS.food}/${AI_DAILY_LIMITS.food} Food AI calls today). Resets tomorrow!`;
+      renderNutrition();
+      return;
+    }
+
     aiFoodState.loading = true;
     aiFoodState.error = '';
     aiFoodState.result = null;
     aiFoodState.inputText = text;
     if (file) {
       try {
-        const compressed = await compressImageFile(file, 1024, 0.78);
+        const compressed = await compressImageFile(file, 800, 0.72);
         aiFoodState.photoPreviewUrl = compressed.dataUrl;
         aiFoodState._pendingImage = compressed;
       } catch (err) {
@@ -810,6 +847,7 @@
       });
       const data = await res.json();
       if (res.ok && data.estimate) {
+        recordAiCall('food');
         aiFoodState.result = data.estimate;
         aiFoodState.sourceLabel = 'Gemini 2.5 Flash';
         aiFoodState.loading = false;
@@ -919,17 +957,29 @@
   function snapVideoFrameBase64() {
     const vid = document.getElementById('coach-video-el');
     if (!vid || !vid.videoWidth) return null;
-    const w = Math.min(640, vid.videoWidth);
+    const w = Math.min(512, vid.videoWidth);
     const h = Math.round((w / vid.videoWidth) * vid.videoHeight);
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     canvas.getContext('2d').drawImage(vid, 0, 0, w, h);
-    return canvas.toDataURL('image/jpeg', 0.7).split(',')[1] || null;
+    return canvas.toDataURL('image/jpeg', 0.62).split(',')[1] || null;
   }
 
   async function captureRepAndAnalyze() {
     if (formCoach.analyzing || !formCoach.exercise) return;
+    const usage = getTodayAiUsage();
+    if (usage.form >= AI_DAILY_LIMITS.form) {
+      formCoach.error = `Strict daily limit reached (${AI_DAILY_LIMITS.form}/${AI_DAILY_LIMITS.form} Form AI checks today). Resets tomorrow!`;
+      if (formCoach.autoLoop) {
+        clearInterval(formCoach.autoTimer);
+        formCoach.autoTimer = null;
+        formCoach.autoLoop = false;
+      }
+      renderFormCoachModal();
+      return;
+    }
+
     formCoach.analyzing = true;
     formCoach.error = '';
     renderFormCoachModal();
@@ -964,6 +1014,7 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not analyze posture');
 
+      recordAiCall('form');
       formCoach.feedback = data.feedback;
       speakCoachCue(data.feedback.spokenCue);
     } catch (err) {
@@ -992,6 +1043,7 @@
     }
     const ex = formCoach.exercise;
     const fb = formCoach.feedback;
+    const formUsed = getTodayAiUsage().form || 0;
     const verdictLabels = { good: '✓ Form Looks Solid', tweak: '⚡ Minor Tweak', fix: '⚠ Fix Posture', reposition: '📷 Reposition Camera' };
 
     root.innerHTML = `
@@ -999,7 +1051,7 @@
         <div class="coach-sheet">
           <div class="row-between">
             <div>
-              <div class="card-eyebrow" style="margin:0;">🎥 Gemini AI Live Form Coach</div>
+              <div class="card-eyebrow" style="margin:0;">🎥 Gemini AI Live Form Coach • ${formUsed}/${AI_DAILY_LIMITS.form} today</div>
               <h3 style="margin:3px 0 0;font-size:16px;">${esc(ex.name)}</h3>
             </div>
             <button type="button" class="icon-btn" id="close-coach-btn" aria-label="Close">✕</button>
@@ -1013,7 +1065,7 @@
           </div>
           <div class="row-gap" style="flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" id="coach-autoloop-btn" style="flex:1;">
-              ${formCoach.autoLoop ? '⏹ Stop Auto-Coach (6s)' : '▶ Hands-Free Auto-Coach (6s)'}
+              ${formCoach.autoLoop ? `⏹ Stop Auto-Coach (${formCoach.autoChecksLeft} left)` : `▶ Auto-Coach (Max ${AI_DAILY_LIMITS.maxAutoLoopChecks} checks)`}
             </button>
             <button type="button" class="btn btn-secondary btn-sm" id="coach-voice-btn">
               ${formCoach.voiceEnabled ? '🔊 Voice ON' : '🔇 Voice OFF'}
@@ -1676,7 +1728,7 @@
       <div class="card ai-scanner-card">
         <div class="card-header">
           <h3 class="card-title">✨ AI Smart Food &amp; Label Scanner</h3>
-          <span class="badge badge-mint">Gemini 2.5</span>
+          <span class="badge badge-mint num">AI ${getTodayAiUsage().food || 0}/${AI_DAILY_LIMITS.food} today</span>
         </div>
         <p class="muted small" style="margin:0 0 10px;">
           Type what you ate (e.g., <em>"1 cup paneer bhurji + 2 rotis"</em>) OR snap a photo of a meal or packaged roti/food nutrition label to auto-fill macros!
@@ -2077,10 +2129,10 @@
           <span class="badge ${state.ai?.geminiApiKey ? 'badge-mint' : 'badge-amber'}">${state.ai?.geminiApiKey ? 'Key Saved' : 'Vercel / Key'}</span>
         </div>
         <p class="muted small" style="margin:0 0 10px;">
-          Powers <strong>Photo/Nutrition-Label Scanning</strong>, <strong>Natural-Language Macro Estimation</strong>, and <strong>Live Camera Posture Coaching</strong>. Get a free key at <strong>aistudio.google.com/apikey</strong> (or set <code>GEMINI_API_KEY</code> in Vercel Env Vars).
+          Powers <strong>Photo/Nutrition-Label Scanning</strong>, <strong>Natural-Language Macros</strong>, and <strong>Live Form Coach</strong>. Strict caps active: max <strong>${AI_DAILY_LIMITS.food} food</strong> + <strong>${AI_DAILY_LIMITS.form} form</strong> AI calls/day, max 5/min, no thinking tokens, and auto-stop after ${AI_DAILY_LIMITS.maxAutoLoopChecks} hands-free checks.
         </p>
         <form id="gemini-key-form" class="row-gap">
-          <input id="gemini-key-input" class="text-input" type="password" placeholder="AIzaSy... (optional if set on Vercel)" value="${esc(state.ai?.geminiApiKey || '')}" style="flex:1;" />
+          <input id="gemini-key-input" class="text-input" type="password" placeholder="AQ... or AIzaSy... (optional if set on Vercel)" value="${esc(state.ai?.geminiApiKey || '')}" style="flex:1;" />
           <button type="submit" class="btn btn-primary" style="width:auto;">Save</button>
         </form>
       </div>
@@ -2496,13 +2548,25 @@
         clearInterval(formCoach.autoTimer);
         formCoach.autoTimer = null;
         formCoach.autoLoop = false;
+        formCoach.autoChecksLeft = 0;
         renderFormCoachModal();
       } else {
         formCoach.autoLoop = true;
+        formCoach.autoChecksLeft = AI_DAILY_LIMITS.maxAutoLoopChecks - 1;
         renderFormCoachModal();
         captureRepAndAnalyze();
         formCoach.autoTimer = setInterval(() => {
-          if (formCoach.open && formCoach.autoLoop && !formCoach.analyzing) {
+          if (!formCoach.open || !formCoach.autoLoop) return;
+          if (formCoach.autoChecksLeft <= 0) {
+            clearInterval(formCoach.autoTimer);
+            formCoach.autoTimer = null;
+            formCoach.autoLoop = false;
+            renderFormCoachModal();
+            showToast('Auto-Coach finished 4 checks (safety cap)');
+            return;
+          }
+          if (!formCoach.analyzing) {
+            formCoach.autoChecksLeft -= 1;
             captureRepAndAnalyze();
           }
         }, 6500);
