@@ -1,4 +1,6 @@
 window.RECOMP_DATA = {
+  staplesVersion: 2,
+
   defaultSettings: {
     startDate: new Date().toISOString().slice(0, 10),
     caloriesTarget: 2050,
@@ -8,6 +10,19 @@ window.RECOMP_DATA = {
     waterTargetLiters: 3.0,
     stepsTarget: 7500,
     tonightLightMode: true // 2 sets per exercise for Day 1 / Week 1 ramp-in
+  },
+
+  workoutWrapAround: {
+    pre: [
+      '60–90 min before: light carb + protein snack (e.g., banana + whey shake, or hung curd + fruit)',
+      'Skip caffeine / pre-workout after 2–3 PM so evening lifting does not hurt sleep',
+      'Wear supportive, cushioned sneakers (plantar fasciitis protection) and bring 1L water'
+    ],
+    post: [
+      '2–3 min cool-down: gentle wall calf stretch + light chest/shoulder stretch',
+      'Eat a 35–45g protein Indian dinner within 1–2 hours (paneer/soya/tofu bhurji, dal + curd, or tikka chicken/eggs)',
+      'Log your session below so next week auto-fills your previous weights'
+    ]
   },
 
   workouts: [
@@ -362,17 +377,52 @@ window.RECOMP_DATA = {
     }
   ],
 
+  // Indian-first high-protein staples (Veg core + gentle Indian-style Egg & Chicken options)
   defaultStaples: [
-    { id: 'whey', name: 'Whey / Plant Shake (1 scoop)', calories: 120, protein: 25, carbs: 3, fats: 1 },
-    { id: 'eggs', name: '2 Whole Eggs + 3 Whites', calories: 200, protein: 28, carbs: 2, fats: 10 },
-    { id: 'chicken', name: 'Grilled / Tandoori Chicken (150g)', calories: 250, protein: 45, carbs: 2, fats: 6 },
-    { id: 'yogurt', name: 'Greek Yogurt / Skyr (200g)', calories: 130, protein: 19, carbs: 8, fats: 2 },
-    { id: 'soya', name: 'Soya Chunks (50g dry)', calories: 170, protein: 26, carbs: 16, fats: 1 },
-    { id: 'tofu', name: 'Firm Tofu (150g)', calories: 160, protein: 18, carbs: 4, fats: 8 },
-    { id: 'paneer', name: 'Low-Fat Paneer (100g)', calories: 180, protein: 18, carbs: 4, fats: 10 },
-    { id: 'dal-rice', name: 'Dal + Rice / 2 Rotis (1 bowl)', calories: 380, protein: 12, carbs: 66, fats: 6 },
-    { id: 'banana', name: 'Banana (Pre-Workout)', calories: 105, protein: 1, carbs: 27, fats: 0 },
-    { id: 'oats', name: 'Oats (50g dry) + Milk', calories: 260, protein: 11, carbs: 40, fats: 6 }
+    { id: 'whey', name: 'Whey / Plant Protein (1 scoop)', calories: 120, protein: 25, carbs: 3, fats: 1, tag: 'Veg' },
+    { id: 'moong-chilla', name: 'Moong Dal Chilla (2) + Curd', calories: 290, protein: 18, carbs: 40, fats: 6, tag: 'Veg' },
+    { id: 'besan-paneer-chilla', name: 'Besan Chilla (2) + Paneer Stuffing', calories: 340, protein: 21, carbs: 34, fats: 12, tag: 'Veg' },
+    { id: 'soya-bhurji', name: 'Soya Chunks Bhurji / Curry (50g dry)', calories: 220, protein: 26, carbs: 18, fats: 4, tag: 'Veg' },
+    { id: 'paneer-bhurji', name: 'Low-Fat Paneer Bhurji / Tikka (100g)', calories: 210, protein: 19, carbs: 6, fats: 11, tag: 'Veg' },
+    { id: 'tofu-bhurji', name: 'Masala Tofu Bhurji (150g)', calories: 195, protein: 18, carbs: 6, fats: 10, tag: 'Veg' },
+    { id: 'hung-curd', name: 'Greek Yogurt / Hung Curd Raita (200g)', calories: 130, protein: 19, carbs: 8, fats: 2, tag: 'Veg' },
+    { id: 'dal-bowl', name: 'Tadka Dal / Rajma / Chole (1.5 katori)', calories: 240, protein: 13, carbs: 38, fats: 4, tag: 'Veg' },
+    { id: 'phulkas', name: '2 Whole-Wheat Phulkas (light ghee)', calories: 190, protein: 6, carbs: 36, fats: 3, tag: 'Veg' },
+    { id: 'rice-cup', name: 'Steamed Rice (1 cup cooked)', calories: 200, protein: 4, carbs: 44, fats: 0, tag: 'Veg' },
+    { id: 'sprouts-chaat', name: 'Sprouts / Roasted Chana Chaat (1 bowl)', calories: 180, protein: 12, carbs: 28, fats: 2, tag: 'Veg' },
+    { id: 'banana', name: 'Banana (Pre-Workout)', calories: 105, protein: 1, carbs: 27, fats: 0, tag: 'Veg' },
+    { id: 'egg-bhurji', name: 'Masala Egg Bhurji (2 eggs + 3 whites)', calories: 225, protein: 28, carbs: 4, fats: 11, tag: 'Egg' },
+    { id: 'tandoori-chicken', name: 'Tandoori / Tikka Chicken (150g)', calories: 250, protein: 45, carbs: 3, fats: 6, tag: 'Chicken' }
+  ],
+
+  // Ready-made full-day Indian meal plans (~2,000–2,100 kcal & 130–140g protein)
+  indianMealTemplates: [
+    {
+      id: 'pure-veg-day',
+      title: '100% Vegetarian Indian Day',
+      summary: '~2,025 kcal • 133g Protein',
+      badge: 'Pure Veg',
+      meals: [
+        { slot: 'Breakfast', item: '2 Moong Dal Chillas + 200g Greek Yogurt / Hung Curd + 1/2 scoop whey in cold coffee/smoothie', cal: 480, pro: 49 },
+        { slot: 'Lunch', item: 'Soya Chunks Pulao or Curry (50g dry soya) + 1.5 katori Dal/Rajma + Cucumber Raita + 1 Phulka', cal: 585, pro: 42 },
+        { slot: 'Pre-Workout (Evening)', item: '1 Banana + 1 scoop Whey/Plant Shake in water', cal: 225, pro: 26 },
+        { slot: 'Post-Workout Dinner', item: 'Low-Fat Paneer or Tofu Bhurji (120–150g) + Sabzi + 2 Phulkas + Sprouts/Salad', cal: 590, pro: 30 },
+        { slot: 'Optional Buffer', item: 'Cooking oil/tadka (~1.5 tbsp across the day)', cal: 145, pro: 0 }
+      ]
+    },
+    {
+      id: 'veg-plus-egg-chicken',
+      title: 'Veg + Gradual Egg / Chicken Day',
+      summary: '~2,045 kcal • 139g Protein',
+      badge: 'Veg + Easy Non-Veg',
+      meals: [
+        { slot: 'Breakfast', item: 'Masala Egg Bhurji (2 whole + 3 whites — Indian spices, onion, tomato) + 2 Toasts or 2 Phulkas', cal: 415, pro: 34 },
+        { slot: 'Lunch', item: 'Home Veg Meal: 1.5 katori Dal/Chole + Sabzi + 1 cup Rice or 2 Phulkas + 200g Hung Curd', cal: 570, pro: 36 },
+        { slot: 'Pre-Workout (Evening)', item: '1 Banana + 1 scoop Whey/Plant Shake', cal: 225, pro: 26 },
+        { slot: 'Post-Workout Dinner', item: 'Tandoori / Air-Fried Tikka Chicken (150g — or swap for Soya/Paneer Tikka on veg days) + Mint Chutney + 2 Phulkas + Salad', cal: 690, pro: 43 },
+        { slot: 'Optional Buffer', item: 'Cooking oil/tadka (~1.5 tbsp across the day)', cal: 145, pro: 0 }
+      ]
+    }
   ],
 
   dailyHabits: [

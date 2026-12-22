@@ -45,8 +45,10 @@
   // ---------- Default State ----------
   function createDefaultState() {
     return {
+      staplesVersion: DATA.staplesVersion || 2,
       settings: { ...DATA.defaultSettings, startDate: todayISO() },
       staples: DATA.defaultStaples.map((s) => ({ ...s })),
+      stapleFilter: 'all',
       activeTab: 'today',
       selectedWorkoutId: 'upper-a',
       selectedNutritionDate: todayISO(),
@@ -72,11 +74,19 @@
       if (!raw) return createDefaultState();
       const parsed = JSON.parse(raw);
       const base = createDefaultState();
+      let mergedStaples = base.staples;
+      if (parsed.staplesVersion === DATA.staplesVersion && Array.isArray(parsed.staples) && parsed.staples.length) {
+        mergedStaples = parsed.staples;
+      } else if (Array.isArray(parsed.staples)) {
+        const customOnly = parsed.staples.filter((s) => String(s.id).startsWith('custom_'));
+        mergedStaples = [...customOnly, ...base.staples];
+      }
       return {
         ...base,
         ...parsed,
+        staplesVersion: DATA.staplesVersion || 2,
         settings: { ...base.settings, ...(parsed.settings || {}) },
-        staples: Array.isArray(parsed.staples) && parsed.staples.length ? parsed.staples : base.staples
+        staples: mergedStaples
       };
     } catch {
       return createDefaultState();
@@ -333,11 +343,39 @@
           </div>
           <span class="badge badge-mint">${state.settings.tonightLightMode ? '2-Set Ramp' : '3 Sets'}</span>
         </div>
-        ${state.settings.tonightLightMode ? `<p class="muted small" style="margin:10px 0 12px;">Week 1 mode is ON: 2 comfortable sets per exercise so you learn the gym without heavy soreness.</p>` : `<div style="height:12px;"></div>`}
+        <ul class="bullet-list" style="margin:10px 0 12px;">
+          <li><strong>Warm-up:</strong> 8 min desk-worker mobility + easy bike</li>
+          ${nextW.exercises.map((ex) => {
+            const setCount = state.settings.tonightLightMode && ex.sets > 2 ? 2 : ex.sets;
+            return `<li>${esc(ex.name)} — <span class="num">${setCount} × ${esc(ex.repRange)}</span></li>`;
+          }).join('')}
+          ${nextW.cardioFinisher ? `<li><strong>Finisher:</strong> ${esc(nextW.cardioFinisher.name)} (${nextW.cardioFinisher.durationMin} min)</li>` : ''}
+        </ul>
         <button type="button" class="btn btn-primary" data-start-workout="${nextW.id}">
           ${workedOutToday ? 'Open Next Workout →' : 'Start Workout Now →'}
         </button>
       </div>
+
+      <details>
+        <summary>
+          <span>Before &amp; After Your Workout</span>
+          <span class="badge badge-violet">Evening Guide</span>
+        </summary>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <div class="small" style="font-weight:700;color:var(--mint);margin-bottom:4px;">PRE-WORKOUT PREP</div>
+            <ul class="bullet-list">
+              ${DATA.workoutWrapAround.pre.map((item) => `<li>${esc(item)}</li>`).join('')}
+            </ul>
+          </div>
+          <div>
+            <div class="small" style="font-weight:700;color:var(--cyan);margin-bottom:4px;">POST-WORKOUT RECOVERY</div>
+            <ul class="bullet-list">
+              ${DATA.workoutWrapAround.post.map((item) => `<li>${esc(item)}</li>`).join('')}
+            </ul>
+          </div>
+        </div>
+      </details>
 
       <div class="card">
         <div class="card-header">
@@ -439,6 +477,27 @@
           <button type="button" class="switch ${state.settings.tonightLightMode ? 'on' : ''}" id="toggle-light-mode" aria-label="Toggle Week 1 Light Mode"></button>
         </div>
       </div>
+
+      <details>
+        <summary>
+          <span>Pre-Workout &amp; Post-Workout Checklist</span>
+          <span class="badge badge-amber">Evening Prep</span>
+        </summary>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <div class="small" style="font-weight:700;color:var(--mint);margin-bottom:4px;">BEFORE YOU LIFT</div>
+            <ul class="bullet-list">
+              ${DATA.workoutWrapAround.pre.map((item) => `<li>${esc(item)}</li>`).join('')}
+            </ul>
+          </div>
+          <div>
+            <div class="small" style="font-weight:700;color:var(--cyan);margin-bottom:4px;">RIGHT AFTER</div>
+            <ul class="bullet-list">
+              ${DATA.workoutWrapAround.post.map((item) => `<li>${esc(item)}</li>`).join('')}
+            </ul>
+          </div>
+        </div>
+      </details>
 
       <details>
         <summary>
@@ -572,15 +631,47 @@
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">1-Tap Protein Staples</h3>
-          <span class="small muted">Veg + Eggs & Chicken</span>
+          <h3 class="card-title">1-Tap Indian Staples</h3>
+          <span class="small muted">Veg Core + Gradual Egg/Chicken</span>
+        </div>
+        <div class="day-pills" style="margin-bottom:10px;">
+          <button type="button" class="day-pill ${(state.stapleFilter || 'all') === 'all' ? 'active' : ''}" data-staple-filter="all">All</button>
+          <button type="button" class="day-pill ${state.stapleFilter === 'veg' ? 'active' : ''}" data-staple-filter="veg">Pure Veg</button>
+          <button type="button" class="day-pill ${state.stapleFilter === 'nonveg' ? 'active' : ''}" data-staple-filter="nonveg">Eggs &amp; Chicken</button>
         </div>
         <div class="staple-grid">
-          ${state.staples.map((s) => `
+          ${state.staples.filter((s) => {
+            if (state.stapleFilter === 'veg') return !s.tag || s.tag === 'Veg';
+            if (state.stapleFilter === 'nonveg') return s.tag === 'Egg' || s.tag === 'Chicken';
+            return true;
+          }).map((s) => `
             <button type="button" class="staple-btn" data-quick-staple="${esc(s.id)}">
-              <span class="staple-name">${esc(s.name)}</span>
-              <span class="staple-meta">${s.protein}g P • ${s.calories} kcal</span>
+              <div class="row-between" style="width:100%;">
+                <span class="staple-name">${esc(s.name)}</span>
+              </div>
+              <span class="staple-meta">${s.protein}g P • ${s.calories} kcal${s.tag && s.tag !== 'Veg' ? ` • ${esc(s.tag)}` : ''}</span>
             </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Full-Day Indian Meal Plans</h3>
+          <span class="small muted">~2,050 kcal • ~135g P</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${(DATA.indianMealTemplates || []).map((tpl, idx) => `
+            <details ${idx === 0 ? 'open' : ''}>
+              <summary>
+                <span>${esc(tpl.title)}</span>
+                <span class="badge ${idx === 0 ? 'badge-mint' : 'badge-amber'}">${esc(tpl.badge)}</span>
+              </summary>
+              <p class="small muted" style="margin:0 0 8px;">${esc(tpl.summary)}</p>
+              <ul class="bullet-list">
+                ${tpl.meals.map((m) => `<li><strong>${esc(m.slot)}:</strong> ${esc(m.item)} <span class="num" style="color:var(--mint);">(${m.pro}g P, ${m.cal} kcal)</span></li>`).join('')}
+              </ul>
+            </details>
           `).join('')}
         </div>
       </div>
@@ -1011,6 +1102,13 @@
     }
 
     // Nutrition actions
+    if (target.dataset.stapleFilter) {
+      state.stapleFilter = target.dataset.stapleFilter;
+      saveState();
+      renderNutrition();
+      return;
+    }
+
     if (target.dataset.shiftDate) {
       state.selectedNutritionDate = shiftISO(state.selectedNutritionDate, Number(target.dataset.shiftDate));
       saveState();
