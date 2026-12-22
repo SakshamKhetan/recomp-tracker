@@ -849,7 +849,7 @@
       if (res.ok && data.estimate) {
         recordAiCall('food');
         aiFoodState.result = data.estimate;
-        aiFoodState.sourceLabel = 'Gemini 2.5 Flash';
+        aiFoodState.sourceLabel = 'Gemini 3.5 Flash Lite';
         aiFoodState.loading = false;
         renderNutrition();
         applyEstimateToCustomForm(data.estimate);

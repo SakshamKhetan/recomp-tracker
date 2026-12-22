@@ -1,6 +1,6 @@
 // Shared Gemini / Vertex AI Express helper with strict origin, rate, payload, and token guardrails.
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const LIMITS = {
   food: { perMin: 5, perDayIp: 15, perDayGlobal: 25, maxOutputTokens: 280 },
@@ -93,8 +93,7 @@ async function callGemini({ apiKey, parts, kind, temperature = 0.2 }) {
     generationConfig: {
       temperature,
       maxOutputTokens: cfg.maxOutputTokens,
-      responseMimeType: 'application/json',
-      thinkingConfig: { thinkingBudget: 0 }
+      responseMimeType: 'application/json'
     }
   });
 
