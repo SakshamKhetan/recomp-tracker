@@ -79,38 +79,48 @@ function consumeQuota(kind, req) {
   };
 }
 
-function resolveGeminiEndpoint(apiKey) {
-  // Vertex AI Express Mode keys start with "AQ."
-  if (apiKey.startsWith('AQ.')) {
-    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${GEMINI_MODEL}:generateContent`;
-  }
+function resolveGeminiEndpoint() {
+  // Both modern Google AI Studio Auth Keys ("AQ.") and legacy keys ("AIza...")
+  // use the Gemini Developer API (free tier supported, no Vertex billing required).
   return `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 }
 
 async function callGemini({ apiKey, parts, kind, temperature = 0.2 }) {
   const cfg = LIMITS[kind];
-  const endpoint = resolveGeminiEndpoint(apiKey);
+  const endpoint = resolveGeminiEndpoint();
+  const payload = JSON.stringify({
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      temperature,
+      maxOutputTokens: cfg.maxOutputTokens,
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingBudget: 0 }
+    }
+  });
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 14000);
 
   try {
-    const response = await fetch(endpoint, {
+    let response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey
       },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature,
-          maxOutputTokens: cfg.maxOutputTokens,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 }
-        }
-      }),
+      body: payload,
       signal: controller.signal
     });
+
+    // Fallback for AQ. key quirk where header auth occasionally returns 404
+    if (response.status === 404 && apiKey.startsWith('AQ.')) {
+      response = await fetch(`${endpoint}?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        signal: controller.signal
+      });
+    }
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
